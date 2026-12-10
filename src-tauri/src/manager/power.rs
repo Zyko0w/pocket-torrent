@@ -39,6 +39,19 @@ fn is_busy(job: &JobView) -> bool {
 }
 
 impl Manager {
+    /// Empêche (ou autorise de nouveau) la mise en veille de Windows selon les réglages
+    /// et l'activité des transferts en cours.
+    pub(super) fn update_sleep_prevention(&self, views: &[TorrentView]) {
+        let settings = self.settings.read();
+        let active = settings.prevent_sleep
+            && (views.iter().any(|v| v.down_speed > 0 || v.up_speed > 0)
+                || self.directs.lock().values().any(|r| r.speed > 0));
+        drop(settings);
+        if self.sleep_blocked.swap(active, Ordering::Relaxed) != active {
+            system::prevent_sleep(active);
+        }
+    }
+
     pub fn power_view(&self) -> PowerView {
         let power = self.power.lock();
         PowerView { shutdown_when_done: power.armed, shutdown_at: power.shutdown_at }
