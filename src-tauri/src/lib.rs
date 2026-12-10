@@ -38,81 +38,16 @@ fn link_argument(args: &[String]) -> Option<String> {
 }
 
 pub fn run() {
-    // Deuxième lancement (double-clic sur un .torrent, lien magnet) : ce processus, lancé par
-    // l'utilisateur, a le droit de passer au premier plan ; il le cède à la fenêtre déjà ouverte
-    // avant de lui transmettre le lien. Droit valable jusqu'à la prochaine action de l'utilisateur.
-    #[cfg(windows)]
-    // SAFETY: appel Win32 sans pointeur ni état partagé.
-    unsafe {
-        windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(
-            windows_sys::Win32::UI::WindowsAndMessaging::ASFW_ANY,
-        );
-    }
+    allow_second_launch_to_focus();
     tauri::Builder::default()
         // un seul Pocket Torrent à la fois : relancer ramène la fenêtre existante
-        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            if let Some(link) = link_argument(&argv) {
-                tray::show_main_window(app);
-                let _ = app.emit("link-received", link);
-            } else if !argv.iter().any(|arg| arg == system::HIDDEN_ARG) {
-                tray::show_main_window(app);
-            }
-        }))
+        .plugin(tauri_plugin_single_instance::init(on_second_launch))
         .plugin(tauri_plugin_dialog::init())
         // mises à jour signées (minisign), publiées sur GitHub Releases : proposées, jamais imposées
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
-        .setup(|app| {
-            let settings_path = app.path().app_config_dir()?.join("reglages.json");
-            let data_dir = app.path().app_data_dir()?;
-            // doit rester en vie pour toute la durée de l'application (voir logging::init)
-            app.manage(logging::init(&data_dir)?);
-            // ancien nom ou ancien dossier d'installation : démarrage avec Windows et liens magnet suivent
-            if let Err(err) = system::refresh_registration() {
-                tracing::warn!("mise à jour des associations Windows impossible : {err:#}");
-            }
-            // sans cette déclaration, Windows ignore les notifications sans rien dire
-            if let Err(err) = toast::register(&app.config().identifier, &data_dir) {
-                tracing::warn!("notifications : déclaration à Windows impossible : {err:#}");
-            }
-            perf::mark_start();
-            let manager =
-                tauri::async_runtime::block_on(manager::Manager::start(app.handle().clone(), settings_path, data_dir))?;
-
-            let args: Vec<String> = std::env::args().collect();
-            if let Some(link) = link_argument(&args) {
-                manager.push_launch_link(link);
-            }
-            app.manage(AppState { manager: manager.clone() });
-            tray::create(app.handle())?;
-
-            // arrêt de Windows (ou « éteindre à la fin ») : même arrêt propre que « Quitter »
-            // (état sauvegardé, redirections de ports retirées de la box)
-            if let Some(window) = app.get_webview_window("main") {
-                if let Err(err) = filedrop::watch(&window) {
-                    tracing::warn!("dépôt de fichiers non suivi : {err:#}");
-                }
-                let hwnd = window.hwnd()?.0;
-                let on_end = Box::new(move || manager.shutdown_blocking(std::time::Duration::from_secs(4)));
-                if let Err(err) = system::on_session_end(hwnd, on_end) {
-                    tracing::warn!("arrêt de Windows non suivi : {err:#}");
-                }
-            }
-
-            // lancé avec Windows : reste discret dans la zone de notification
-            if !args.iter().any(|arg| arg == system::HIDDEN_ARG) {
-                tray::show_main_window(app.handle());
-            }
-            Ok(())
-        })
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event
-                && window.state::<AppState>().manager.settings().close_to_tray
-            {
-                api.prevent_close();
-                let _ = window.hide();
-            }
-        })
+        .setup(setup)
+        .on_window_event(on_window_event)
         .invoke_handler(tauri::generate_handler![
             commands::overview,
             commands::preview_torrent,
@@ -178,6 +113,91 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("erreur au lancement de Pocket Torrent");
+}
+
+/// Deuxième lancement (double-clic sur un .torrent, lien magnet) : ce processus, lancé par
+/// l'utilisateur, a le droit de passer au premier plan ; il le cède à la fenêtre déjà ouverte
+/// avant de lui transmettre le lien. Droit valable jusqu'à la prochaine action de l'utilisateur.
+fn allow_second_launch_to_focus() {
+    #[cfg(windows)]
+    // SAFETY: appel Win32 sans pointeur ni état partagé.
+    unsafe {
+        windows_sys::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow(
+            windows_sys::Win32::UI::WindowsAndMessaging::ASFW_ANY,
+        );
+    }
+}
+
+/// Pocket Torrent relancé alors qu'il tourne déjà : le lien passe à la fenêtre existante.
+fn on_second_launch(app: &tauri::AppHandle, argv: Vec<String>, _cwd: String) {
+    if let Some(link) = link_argument(&argv) {
+        tray::show_main_window(app);
+        let _ = app.emit("link-received", link);
+    } else if !argv.iter().any(|arg| arg == system::HIDDEN_ARG) {
+        tray::show_main_window(app);
+    }
+}
+
+fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    let settings_path = app.path().app_config_dir()?.join("reglages.json");
+    let data_dir = app.path().app_data_dir()?;
+    // doit rester en vie pour toute la durée de l'application (voir logging::init)
+    app.manage(logging::init(&data_dir)?);
+    declare_to_windows(&app.config().identifier, &data_dir);
+    perf::mark_start();
+    let manager =
+        tauri::async_runtime::block_on(manager::Manager::start(app.handle().clone(), settings_path, data_dir))?;
+
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(link) = link_argument(&args) {
+        manager.push_launch_link(link);
+    }
+    app.manage(AppState { manager: manager.clone() });
+    tray::create(app.handle())?;
+    if let Some(window) = app.get_webview_window("main") {
+        follow_main_window(&window, manager)?;
+    }
+    // lancé avec Windows : reste discret dans la zone de notification
+    if !args.iter().any(|arg| arg == system::HIDDEN_ARG) {
+        tray::show_main_window(app.handle());
+    }
+    Ok(())
+}
+
+/// Associations (ancien nom ou ancien dossier d'installation : démarrage avec Windows et liens
+/// magnet suivent) et déclaration des notifications, sans laquelle Windows les ignore sans rien dire.
+fn declare_to_windows(identifier: &str, data_dir: &std::path::Path) {
+    if let Err(err) = system::refresh_registration() {
+        tracing::warn!("mise à jour des associations Windows impossible : {err:#}");
+    }
+    if let Err(err) = toast::register(identifier, data_dir) {
+        tracing::warn!("notifications : déclaration à Windows impossible : {err:#}");
+    }
+}
+
+/// Fenêtre principale : fichiers déposés, et arrêt de Windows (ou « éteindre à la fin ») traité
+/// comme « Quitter » (état sauvegardé, redirections de ports retirées de la box).
+fn follow_main_window(window: &tauri::WebviewWindow, manager: Arc<manager::Manager>) -> tauri::Result<()> {
+    if let Err(err) = filedrop::watch(window) {
+        tracing::warn!("dépôt de fichiers non suivi : {err:#}");
+    }
+    let hwnd = window.hwnd()?.0;
+    let on_end = Box::new(move || manager.shutdown_blocking(std::time::Duration::from_secs(4)));
+    if let Err(err) = system::on_session_end(hwnd, on_end) {
+        tracing::warn!("arrêt de Windows non suivi : {err:#}");
+    }
+    Ok(())
+}
+
+/// Fermer la fenêtre la cache seulement, si l'option est choisie (l'icône reste dans la zone de
+/// notification).
+fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
+    if let WindowEvent::CloseRequested { api, .. } = event
+        && window.state::<AppState>().manager.settings().close_to_tray
+    {
+        api.prevent_close();
+        let _ = window.hide();
+    }
 }
 
 #[cfg(test)]
