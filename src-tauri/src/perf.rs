@@ -36,15 +36,14 @@ pub struct Snapshot {
 /// Deux mesures espacées de 200 ms : `sysinfo` a besoin d'un écart pour calculer un
 /// pourcentage de CPU, une seule lecture instantanée renverrait toujours 0.
 pub async fn snapshot(engine: &Engine, download_dir: &Path) -> Snapshot {
-    let (cpu_percent, memory_mb) = match sysinfo::get_current_pid() {
-        Ok(pid) => {
-            let mut system = System::new();
+    let (cpu_percent, memory_mb) = match (sysinfo::get_current_pid(), System::new()) {
+        (Ok(pid), Ok(mut system)) => {
             system.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, ProcessRefreshKind::everything());
             tokio::time::sleep(Duration::from_millis(200)).await;
             system.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), true, ProcessRefreshKind::everything());
             system.process(pid).map(|p| (p.cpu_usage(), p.memory() / (1024 * 1024))).unwrap_or_default()
         }
-        Err(_) => (0.0, 0),
+        _ => (0.0, 0),
     };
 
     let torrents = engine.torrents();

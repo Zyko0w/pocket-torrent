@@ -75,9 +75,9 @@ jobs:
         working-directory: src-tauri
         run: cargo test --lib
 
-      - name: Rust — tests du tunnel (faux service sur un canal nommé de test)
+      - name: Rust — tests du tunnel (faux service sur un canal nommé de test, empreinte du pilote)
         working-directory: src-tauri/tunnel
-        run: cargo test --lib
+        run: cargo test --lib --bins
 
       - name: Rust — tests des trackers
         working-directory: src-tauri

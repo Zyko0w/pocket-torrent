@@ -153,6 +153,11 @@ fn copy_with_retry(from: &Path, to: &Path) -> anyhow::Result<()> {
     Err(anyhow!("copie de {} impossible : {}", from.display(), last.map(|e| e.to_string()).unwrap_or_default()))
 }
 
+/// Empreinte SHA-256 en hexadécimal minuscule, format de [`WIREGUARD_DLL_SHA256`].
+fn sha256_hex(data: &[u8]) -> String {
+    Sha256::digest(data).iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
 pub fn install(user_sid: &str) -> anyhow::Result<()> {
     if !valid_sid(user_sid) {
         bail!("identifiant de compte invalide");
@@ -161,8 +166,7 @@ pub fn install(user_sid: &str) -> anyhow::Result<()> {
     let source_dll = source_exe.with_file_name("wireguard.dll");
     let dll = std::fs::read(&source_dll)
         .with_context(|| format!("wireguard.dll introuvable à côté de {}", source_exe.display()))?;
-    let digest = format!("{:x}", Sha256::digest(&dll));
-    if digest != WIREGUARD_DLL_SHA256 {
+    if sha256_hex(&dll) != WIREGUARD_DLL_SHA256 {
         bail!("wireguard.dll ne correspond pas au pilote officiel attendu : installation annulée");
     }
 
@@ -500,4 +504,25 @@ fn resolve(endpoint: &str) -> anyhow::Result<SocketAddr> {
         .or(addresses.first())
         .copied()
         .with_context(|| format!("serveur « {endpoint} » sans adresse"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn digest_is_lowercase_hex() {
+        // vecteur de référence de la norme (FIPS 180-2)
+        assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    }
+
+    /// Le pilote livré avec l'appli doit passer la vérification de l'installation : sinon le
+    /// tunnel ne s'installerait chez personne.
+    #[test]
+    fn shipped_wireguard_dll_matches_the_expected_digest() {
+        let dll = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../vendor/wireguard-nt/wireguard-nt/bin/amd64/wireguard.dll");
+        let bytes = std::fs::read(&dll).expect("wireguard.dll du dépôt");
+        assert_eq!(sha256_hex(&bytes), WIREGUARD_DLL_SHA256);
+    }
 }

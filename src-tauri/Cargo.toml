@@ -33,7 +33,7 @@ reqwest = { version = "0.13", default-features = false, features = ["rustls", "s
 futures = "0.3"
 url = "2"
 uuid = { version = "1", features = ["v4"] }
-sysinfo = "0.39"
+sysinfo = "0.40"
 # planificateur de limites (§5) : heure et jour locaux, sans base de fuseaux horaires
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 parking_lot = "0.12"
@@ -50,7 +50,7 @@ regex = "1"
 webpki-root-certs = "1"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
-base64 = "0.22"
+base64 = "0.23"
 # envoi en ligne : plusieurs fichiers (ou un exécutable) partent dans un seul zip, même version que celle de Tauri
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
