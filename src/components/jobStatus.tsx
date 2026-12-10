@@ -26,7 +26,7 @@ export function statusOf (job: Job): StatusInfo {
       return { label: 'En pause', tone: 'tone-warning', icon: <Pause size={16} /> }
     case 'seeding': return { label: 'Partage', tone: 'tone-success', icon: <ShareNetwork size={16} /> }
     case 'uploading':
-      if (job.delivery?.compressing) return { label: 'Compression (zip)', tone: 'tone-active', icon: <FileZip size={16} /> }
+      if (job.delivery?.compressing) return { label: 'Préparation du zip', tone: 'tone-active', icon: <FileZip size={16} /> }
       return { label: 'Envoi en ligne', tone: 'tone-active', icon: <CloudArrowUp size={16} /> }
     case 'done':
       if (job.hold === 'seeded') return { label: 'Ratio atteint', tone: 'tone-success', icon: <CheckCircle size={16} /> }

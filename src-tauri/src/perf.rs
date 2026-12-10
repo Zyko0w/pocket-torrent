@@ -59,3 +59,21 @@ pub async fn snapshot(engine: &Engine, download_dir: &Path) -> Snapshot {
         disk_free_mb: crate::system::free_space(download_dir).map(|b| b / (1024 * 1024)),
     }
 }
+
+/// Durée et débit d'une opération sur `bytes` octets, pour le journal : « 12,3 s (456,7 Mo/s) ».
+pub fn rate(bytes: u64, elapsed: Duration) -> String {
+    let secs = elapsed.as_secs_f64();
+    let per_sec = if secs > 0.0 { (bytes as f64 / secs) as u64 } else { bytes };
+    format!("{} s ({}/s)", format!("{secs:.1}").replace('.', ","), crate::manager::format_bytes(per_sec))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    #[test]
+    fn rate_reads_like_the_interface() {
+        assert_eq!(super::rate(100 * 1024 * 1024, Duration::from_secs(4)), "4,0 s (25,0 Mo/s)");
+        assert_eq!(super::rate(10, Duration::ZERO), "0,0 s (10 o/s)");
+    }
+}

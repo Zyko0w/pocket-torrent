@@ -1,6 +1,11 @@
 //! Archive zip avant l'envoi en ligne : un téléchargement de plusieurs fichiers part en un seul
 //! fichier, rangement des dossiers compris. Les hébergeurs acceptent mal les envois en rafale
 //! (et certains refusent les exécutables), alors qu'un zip passe partout.
+//!
+//! Sans compression (méthode « Stored ») : le zip ne sert qu'à regrouper. Les fichiers qu'on y met
+//! sont le plus souvent déjà compressés (vidéos, installateurs, images disque, archives) ; les
+//! compresser encore occupait un cœur du processeur pour un gain de taille minime, et c'était
+//! l'étape la plus lente avant l'envoi. Le zip se crée maintenant à la vitesse d'une copie.
 
 use std::fs::File;
 use std::io::{self, BufWriter, Read, Write};
@@ -19,12 +24,6 @@ pub type Entry = (String, PathBuf, u64);
 const EXECUTABLES: &[&str] = &[
     "exe", "msi", "com", "scr", "bat", "cmd", "ps1", "vbs", "js", "jar", "dll", "sys", "apk", "lnk", "pif", "reg",
     "hta", "cpl", "msix", "appx",
-];
-
-/// Formats déjà compressés : rangés tels quels (les recompresser ne gagne rien et prend du temps).
-const COMPRESSED: &[&str] = &[
-    "mkv", "mp4", "m4v", "avi", "mov", "wmv", "webm", "mp3", "m4a", "aac", "ogg", "opus", "flac", "jpg", "jpeg", "png",
-    "gif", "webp", "zip", "rar", "7z", "gz", "xz", "bz2", "zst", "cab", "pdf", "epub", "docx", "xlsx", "pptx",
 ];
 
 fn extension(name: &str) -> String {
@@ -69,9 +68,10 @@ impl Drop for TempArchive {
 /// Écrit le zip des `files` dans `path` (écrasé s'il existe). `done` : octets lus jusqu'ici, pour
 /// la progression. Fonction bloquante : à lancer hors du fil asynchrone.
 pub fn write(path: &Path, files: &[Entry], done: &AtomicU64) -> anyhow::Result<u64> {
+    let started = std::time::Instant::now();
     let total: u64 = files.iter().map(|(_, _, size)| size).sum();
     if let Some(free) = crate::system::free_space(path.parent().unwrap_or(path)) {
-        // un zip peut dépasser un peu la taille des fichiers (en-têtes, données incompressibles)
+        // en-têtes du zip en plus de la taille des fichiers
         if free < total + total / 100 + 16 * 1024 * 1024 {
             bail!("espace disque insuffisant pour préparer l'archive zip");
         }
@@ -79,14 +79,9 @@ pub fn write(path: &Path, files: &[Entry], done: &AtomicU64) -> anyhow::Result<u
     let out = File::create(path).with_context(|| format!("archive impossible à créer : {}", path.display()))?;
     let mut zip = ZipWriter::new(BufWriter::with_capacity(1024 * 1024, out));
     let mut buffer = vec![0u8; 1024 * 1024];
+    // large_file : fichiers de plus de 4 Go (Zip64)
+    let options = SimpleFileOptions::default().compression_method(CompressionMethod::Stored).large_file(true);
     for (rel, source, _) in files {
-        let method = if COMPRESSED.contains(&extension(rel).as_str()) {
-            CompressionMethod::Stored
-        } else {
-            CompressionMethod::Deflated
-        };
-        // large_file : fichiers de plus de 4 Go (Zip64)
-        let options = SimpleFileOptions::default().compression_method(method).large_file(true);
         zip.start_file(rel.as_str(), options).with_context(|| format!("archive : « {rel} »"))?;
         let mut input = File::open(source).with_context(|| format!("fichier introuvable : {}", source.display()))?;
         loop {
@@ -101,7 +96,13 @@ pub fn write(path: &Path, files: &[Entry], done: &AtomicU64) -> anyhow::Result<u
     let mut out = zip.finish().context("archive impossible à terminer")?;
     out.flush().context("écriture de l'archive (disque plein ?)")?;
     drop(out);
-    Ok(std::fs::metadata(path)?.len())
+    let size = std::fs::metadata(path)?.len();
+    tracing::info!(
+        "archive zip prête : {} en {}",
+        crate::manager::format_bytes(size),
+        crate::perf::rate(total, started.elapsed())
+    );
+    Ok(size)
 }
 
 /// [`write`] dans une tâche à part ; `on_progress` reçoit régulièrement les octets déjà lus.
@@ -167,6 +168,10 @@ mod tests {
         let mut names: Vec<String> = archive.file_names().map(|name| name.unwrap().into_owned()).collect();
         names.sort();
         assert_eq!(names, ["MD5/QuickSFV.EXE", "MD5/doc/lisez-moi.txt"]);
+        for name in &names {
+            let method = archive.by_name(name).unwrap().compression();
+            assert_eq!(method, CompressionMethod::Stored, "{name} : rangé tel quel, sans compression");
+        }
         let mut read = String::new();
         archive.by_name("MD5/doc/lisez-moi.txt").unwrap().read_to_string(&mut read).unwrap();
         assert_eq!(read, text);
