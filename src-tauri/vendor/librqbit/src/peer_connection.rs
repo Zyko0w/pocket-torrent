@@ -90,6 +90,12 @@ pub struct PeerConnectionOptions {
     /// Étranglement des pairs (choking) actif : le pair reste bloqué à la connexion, c'est le
     /// choker du torrent qui décide de le débloquer (voir `torrent_state::live::choker`).
     pub choke_on_connect: bool,
+
+    /// The most chunk requests to keep outstanding per peer (default 128, and
+    /// never more than the peer's reqq). A newly needed piece, such as the
+    /// one at a stream's read position after a seek, is requested only after
+    /// those, so a smaller window makes streams react faster to seeks.
+    pub max_request_window: Option<usize>,
 }
 
 pub(crate) struct PeerConnection<H> {
@@ -185,8 +191,8 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
         );
 
         let mut write_buf = Box::new([0u8; MAX_MSG_LEN]);
-        let handshake = Handshake::new(self.info_hash, self.peer_id);
-        let hlen = handshake.serialize_unchecked_len(&mut *write_buf);
+        let my_handshake = Handshake::new(self.info_hash, self.peer_id);
+        let hlen = my_handshake.serialize_unchecked_len(&mut *write_buf);
         with_timeout(
             "writing handshake",
             rwtimeout,
@@ -197,11 +203,13 @@ impl<H: PeerConnectionHandler> PeerConnection<H> {
         )
         .await?;
 
-        let handshake_supports_extended = handshake.supports_extended();
-        let fast = handshake.supports_fast() && incoming.handshake.supports_fast();
+        // What the peer supports is in the peer's handshake, not in ours.
+        let handshake_supports_extended = incoming.handshake.supports_extended();
+        // Pocket Torrent : extension Fast (BEP 6) seulement si les deux côtés l'annoncent
+        let fast = my_handshake.supports_fast() && incoming.handshake.supports_fast();
 
         self.handler
-            .on_handshake(handshake, incoming.kind)
+            .on_handshake(incoming.handshake, incoming.kind)
             .map_err(Error::Anyhow)?;
 
         self.manage_peer(ManagePeerArgs {

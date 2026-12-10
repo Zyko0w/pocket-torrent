@@ -28,17 +28,13 @@ impl PieceAvailability {
 
     pub fn add_piece(&self, piece: usize) {
         if let Some(c) = self.counts.get(piece) {
-            let _ = c.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
-                Some(v.saturating_add(1))
-            });
+            update(c, |v| v.saturating_add(1));
         }
     }
 
     fn remove_piece(&self, piece: usize) {
         if let Some(c) = self.counts.get(piece) {
-            let _ = c.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
-                Some(v.saturating_sub(1))
-            });
+            update(c, |v| v.saturating_sub(1));
         }
     }
 
@@ -57,6 +53,17 @@ impl PieceAvailability {
         for piece in self.ones(bitfield) {
             self.remove_piece(piece);
         }
+    }
+}
+
+/// Mise à jour atomique d'un compteur (ce que fait `fetch_update`, déclaré obsolète par
+/// Rust 1.99 au profit de `try_update` ; boucle explicite valable pour toute version de Rust).
+fn update(counter: &AtomicU16, f: impl Fn(u16) -> u16) {
+    let mut current = counter.load(Ordering::Relaxed);
+    while let Err(actual) =
+        counter.compare_exchange_weak(current, f(current), Ordering::Relaxed, Ordering::Relaxed)
+    {
+        current = actual;
     }
 }
 

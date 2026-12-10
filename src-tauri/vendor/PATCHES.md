@@ -1,9 +1,37 @@
 # Modifications des crates copiées
 
 Copies des versions publiées sur crates.io, branchées via `[patch.crates-io]` dans `Cargo.toml`.
-Pour passer à une nouvelle version : copier la nouvelle version depuis le registre cargo, puis réappliquer chaque ligne ci-dessous.
 
-## librqbit 9.0.1 (`vendor/librqbit`)
+## Passer à une nouvelle version (fusion à trois voies)
+
+Ne pas réappliquer les lignes ci-dessous à la main : laisser git fusionner, puis trancher les conflits.
+Méthode suivie pour 9.0.1 → 9.1.0 (10/12/2026), par crate, dans un dossier hors du dépôt :
+
+1. Télécharger l'ancienne et la nouvelle version publiées
+   (`https://crates.io/api/v1/crates/<nom>/<version>/download`, archive tar.gz).
+2. Dépôt git temporaire : branche `origine` = ancienne version publiée ; branche `auteur` (partie
+   d'`origine`) = nouvelle version publiée ; branche `nous` (partie d'`origine`) = contenu de
+   `vendor/<nom>`. Puis, sur `nous` : `git merge auteur`.
+3. Conflits affichés en diff3 (`git checkout --conflict=diff3 <fichier>`) : on voit ce que chaque côté
+   a voulu changer. `Cargo.lock` et `.cargo_vcs_info.json` : prendre ceux de l'auteur.
+4. Recopier le résultat dans `vendor/<nom>` (sans `.git`), relever la version dans `Cargo.toml` de
+   l'appli, puis lancer **tous** les tests (ceux de la CI, un par crate copiée).
+5. Mettre à jour ce fichier : corrections reprises par l'auteur (retirer notre version, garder le test
+   s'il couvre un cas de plus), fusions, adaptations.
+
+### Ce que la 9.1.0 a changé à nos modifications
+
+| Crate | Fichier | Décision |
+| --- | --- | --- |
+| bencode | `src/deserialize.rs` | L'auteur a ajouté la même protection que la nôtre contre l'imbrication profonde (`DEFAULT_MAX_DEPTH` = 128, `Error::DepthLimit`, réglable par `with_max_depth`). **Notre version retirée** (`MAX_NESTING_DEPTH` = 200, `Error::NestingTooDeep`, et notre test, couvert par `test_nesting_at_default_limit_parses`). Notre contrôle des entiers trop grands est gardé. |
+| dht | `src/dht.rs` (lecture UDP) | L'auteur ignore désormais les erreurs de datagramme connues de Windows (`is_datagram_error`), mais une autre erreur arrête encore le nœud. **Fusion** : son tri pour le cas courant, et notre règle pour le reste (jamais d'arrêt, pause de 10 ms). Tampon de 64 Kio gardé. Ses tests de réception (`tests`) et nos tests BEP 42 (`bep42_tests`) coexistent. |
+| librqbit | `src/ip_ranges.rs` | L'auteur passe le client HTTP de la session à `load_from_url` (même faille que la nôtre : liste téléchargée hors du VPN). **Notre comportement gardé** (le moteur ne télécharge rien, `file:` seulement) avec sa signature, client ignoré. Test renforcé : un faux serveur à l'écoute ne reçoit aucune connexion. Son test `test_list_real_url` (téléchargement réel) retiré : il contredit ce comportement. |
+| librqbit | `src/torrent_state/live/peers/mod.rs` | `update_bitfield` : son compteur de sources complètes (`total_pieces`, `update_seeder_flag`) **et** notre retour de l'ancien bitfield (disponibilité des pièces). Nos tests renommés `pocket_tests` (les siens s'appellent `tests`). |
+| librqbit | `src/peer_connection.rs` | L'auteur corrige un bug : le support des extensions se lit dans la poignée de main **du pair** (connexion entrante). Gardé, avec notre ligne BEP 6 (`fast`, sur `my_handshake`). Nos options `disable_yourip`/`choke_on_connect` et sa `max_request_window` coexistent. |
+| librqbit | `src/session.rs`, `src/tests/mod.rs`, `src/torrent_state/live/mod.rs` | Ajouts des deux côtés, sans lien : tous gardés. `apply_bitfield` passe `total_pieces`. |
+| librqbit, utp | `availability.rs`, `peer_info_reader/mod.rs`, `congestion/cubic.rs` | Avertissements de Rust 1.99 : `fetch_update` remplacé par une boucle `compare_exchange_weak` (même comportement, toute version de Rust) ; `use std::f64` retiré (`f64::INFINITY` = constante du type). |
+
+## librqbit 9.1.0 (`vendor/librqbit`)
 
 | Fichier | Changement | Pourquoi |
 | --- | --- | --- |
@@ -46,14 +74,14 @@ Pour passer à une nouvelle version : copier la nouvelle version depuis le regis
 
 Tests : `cd vendor/librqbit` puis `cargo test --target-dir ..\..\target\librqbit-tests --no-default-features --features rust-tls --config 'patch.crates-io.librqbit-dualstack-sockets.path="../librqbit-dualstack-sockets"' --config 'patch.crates-io.librqbit-tracker-comms.path="../librqbit-tracker-comms"' --config 'patch.crates-io.librqbit-dht.path="../librqbit-dht"' --config 'patch.crates-io.librqbit-core.path="../librqbit-core"' --config 'patch.crates-io.librqbit-bencode.path="../librqbit-bencode"' --config 'patch.crates-io.librqbit-peer-protocol.path="../librqbit-peer-protocol"' --config 'patch.crates-io.librqbit-upnp.path="../librqbit-upnp"' --config 'patch.crates-io.librqbit-utp.path="../librqbit-utp"' --lib` (ajouter `E2E_UPLOAD_SLOTS=4` pour rejouer les tests d'essaim avec le choking)
 
-## librqbit-bencode 9.0.1 (`vendor/librqbit-bencode`)
+## librqbit-bencode 9.1.0 (`vendor/librqbit-bencode`)
 
 | Fichier | Changement | Pourquoi |
 | --- | --- | --- |
 | `src/deserialize.rs` (`parse_integer`, `parse_bytes` : variantes `*_checked` d'atoi) | Un entier ou une longueur trop grands pour leur type sont une erreur | **Trouvé par le fuzzing** (§10.3) : `i99999999999999999999e` faisait paniquer atoi en debug et donnait une valeur tronquée en silence en release. Test : `deserialize::tests::test_integer_overflow_is_an_error`. |
-| `src/deserialize.rs` (`BencodeDeserializer::depth`, `MAX_NESTING_DEPTH = 200`) | Rejette un bencode dont les dictionnaires/listes s'imbriquent trop profondément (`Error::NestingTooDeep`) | §10.3 « limites strictes... profondeur bencode » : sans ça, du bencode reçu d'un pair, d'un tracker ou de la DHT pouvait faire déborder la pile (DoS). Ce parseur n'a jamais été vendorisé avant (dépendance transitive de `librqbit`) ; vendorisé pour ce correctif. Test : `deserialize::tests::test_nesting_depth_limit`. |
+| ~~`src/deserialize.rs` (`MAX_NESTING_DEPTH = 200`)~~ | **Repris par l'auteur en 9.1.0** (`DEFAULT_MAX_DEPTH` = 128, `Error::DepthLimit`) : notre version est retirée | §10.3 « limites strictes... profondeur bencode » : du bencode reçu d'un pair, d'un tracker ou de la DHT pouvait faire déborder la pile (DoS). Test de l'auteur : `deserialize::tests::test_nesting_at_default_limit_parses`. |
 
-## librqbit-core 9.0.1 (`vendor/librqbit-core`)
+## librqbit-core 9.1.0 (`vendor/librqbit-core`)
 
 | Fichier | Changement | Pourquoi |
 | --- | --- | --- |
@@ -64,7 +92,7 @@ Tests : `cd vendor/librqbit` puis `cargo test --target-dir ..\..\target\librqbit
 | `src/torrent_metainfo.rs` (`is_bidi_control`, `safe_component`) | Caractères d'inversion d'affichage (U+202E RLO et apparentés) remplacés par « _ » ; noms réservés COM¹–³ / LPT¹–³ | **Trouvé par l'audit du 25/09/2026** : un torrent pouvait écrire « film\u{202e}4pm.exe », que l'Explorateur affiche « filmexe.mp4 » (exécutable déguisé en vidéo) ; seul U+202E était signalé par l'appli, sans changer le nom sur le disque. Test : `safe_component_keeps_files_inside_the_folder` ; téléchargements directs : `direct::pentest_tests`. |
 | `src/speed_estimator.rs` (`MIN_WINDOW`, `MIN_WINDOW_BYTES`, `add_snapshot`) | Vitesse mesurée sur une fenêtre en temps (et non en nombre de relevés) : 1 s dès que 64 Kio au moins sont arrivés, sinon élargie jusqu'à `window_seconds` ; jamais divisée par moins d'une seconde | **Signalé par des utilisateurs le 29/09/2026** : au démarrage d'un torrent, vitesse « 39 Ko/s, 0, 39 Ko/s… ». La fenêtre comptait 5 relevés, soit 0,4 s pour un torrent (relevé toutes les 100 ms) : chaque bloc isolé de 16 Kio s'affichait à ~40 Kio/s, puis 0. Débit normal : fenêtre de 1 s, le rythme de l'interface, donc aussi réactif qu'avant ; arrêt net : vitesse divisée par ~10 la seconde suivante (à 1 Mio/s), 0 au bout de 5 s au plus. Temps restant stabilisé du même coup. Tests : `speed_estimator::tests` (5 : blocs isolés sans pic ni 0, changement de débit visible en 1 s, relevés à 1 s avec avance du minuteur, arrêt, temps restant). |
 
-## librqbit-peer-protocol 9.0.1 (`vendor/librqbit-peer-protocol`)
+## librqbit-peer-protocol 9.1.0 (`vendor/librqbit-peer-protocol`)
 
 Copiée le 23/09/2026 pour pouvoir la tester et la modifier. Le champ `upload_only` (BEP 21) de `ExtendedHandshake` existait déjà, inutilisé.
 
@@ -74,7 +102,7 @@ Copiée le 23/09/2026 pour pouvoir la tester et la modifier. Le champ `upload_on
 | `src/lib.rs` (tests seulement : `fuzz_peer_messages`, module `fuzz_mutator` inclus avec `#[path]`) | Fuzzing du décodage des messages entre pairs (9 messages de base, poignée de main, messages étendus : handshake, ut_metadata, ut_pex), y compris un message coupé en deux dans le tampon de réception, et réencodage du message décodé | §10.3 : tout ce qu'envoie un pair inconnu passe par là. 65 millions d'entrées forgées (3 graines × 5 M + 50 M) sans aucune panique, contrôles de débordement activés. Aucune modification du code de production. |
 | `src/extended/ut_holepunch.rs` (nouveau), `src/extended/mod.rs` (`PeerExtendedMessageIds::ut_holepunch`, `ExtendedMessage::UtHolepunch`), `src/lib.rs` (`MY_EXTENDED_UT_HOLEPUNCH` = 4, erreurs) | Message `ut_holepunch` (BEP 55), format binaire : type, famille d'adresse, adresse, port, code d'erreur pour une erreur ; annoncé dans la poignée de main étendue | 25/09/2026, voir librqbit. Avant, un tel message aurait été lu comme du bencode (erreur). Tests : `ut_holepunch::tests` (octets attendus, messages mal formés, message coupé en deux), graines ajoutées au fuzzing `fuzz_peer_messages`. |
 
-## librqbit-upnp 9.0.1 (`vendor/librqbit-upnp`)
+## librqbit-upnp 9.1.0 (`vendor/librqbit-upnp`)
 
 Copiée le 23/09/2026 : la redirection de port échouait toujours sur la Freebox de l'utilisateur (« 500 Internal Server Error » toutes les 30 s).
 
@@ -89,7 +117,7 @@ Copiée le 23/09/2026 : la redirection de port échouait toujours sur la Freebox
 | `src/lib.rs` (tests) | `soap_fault_is_parsed`, `candidate_ports_are_varied_and_valid` ; `probe_real_router`, `probe_forwarder_finds_allowed_port` (`#[ignore]`, sur la vraie box) | Validé sur la Freebox : port 64418 → externe 35245, TCP + UDP. |
 | `src/lib.rs` (`url_is_on`, `read_capped`, `upnp_client`, `MAX_DEVICES_PER_SEARCH`) | Réponse SSDP acceptée seulement si sa description est sur l'appareil qui a répondu (adresse IP identique, http/https) ; commandes envoyées seulement à cet appareil ; réponses de 1 Mio et 10 s au plus ; 32 appareils par recherche, doublons ignorés | **Faille trouvée le 25/09/2026** : n'importe quel appareil du réseau local (Wi-Fi public) pouvait faire lire à l'appli l'adresse de son choix (autre machine, Internet), lui faire lire une réponse sans fin, puis lui faire envoyer des requêtes SOAP ailleurs ; une rafale de fausses réponses lançait autant de requêtes. Tests : `tests::ssdp_answers_must_point_to_the_answering_device`, `tests::endless_device_description_is_cut` (faux appareil sur 127.0.0.1). |
 
-## librqbit-tracker-comms 9.0.1 (`vendor/librqbit-tracker-comms`)
+## librqbit-tracker-comms 9.1.0 (`vendor/librqbit-tracker-comms`)
 
 | Fichier | Changement | Pourquoi |
 | --- | --- | --- |
@@ -103,7 +131,7 @@ Copiée le 23/09/2026 : la redirection de port échouait toujours sur la Freebox
 | `src/tracker_comms.rs` (`TrackerComms::start` : liste ordonnée et `failover`, `task_failover`, `tracker_one_request_udp_url`) | Torrents privés (BEP 12, BEP 27) : un seul tracker à la fois, dans l'ordre du .torrent ; s'il ne répond pas, le suivant prend le relais ; les autres sont affichés « en secours » | Voir librqbit ci-dessous (25/09/2026). Test : `tracker_comms::tests::private_torrents_use_one_tracker_at_a_time` (3 faux trackers, le premier en panne). |
 | `src/tracker_comms.rs` (`TrackerComms::start`, paramètre `no_udp`) | Trackers UDP écartés (affichés « ignoré ») quand la session l'exige | Mode proxy SOCKS5 de l'application (25/09/2026). |
 
-## librqbit-dht 9.0.1 (`vendor/librqbit-dht`)
+## librqbit-dht 9.1.0 (`vendor/librqbit-dht`)
 
 | Fichier | Changement | Pourquoi |
 | --- | --- | --- |

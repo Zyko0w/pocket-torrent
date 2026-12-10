@@ -103,6 +103,10 @@ jobs:
           --config 'patch.crates-io.librqbit-core.path="../librqbit-core"'
           --config 'patch.crates-io.librqbit-bencode.path="../librqbit-bencode"'
 
+      - name: Rust — tests du décodage bencode (entiers trop grands, imbrication profonde)
+        working-directory: src-tauri/vendor/librqbit-bencode
+        run: cargo test --lib --target-dir ../../target/bencode-tests
+
       - name: Rust — tests du format .torrent (noms de fichiers piégés, fuzzing)
         working-directory: src-tauri/vendor/librqbit-core
         run: >-

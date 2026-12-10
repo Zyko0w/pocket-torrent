@@ -106,12 +106,18 @@ impl MetadataBudget {
         bytes: usize,
     ) -> anyhow::Result<Self> {
         use std::sync::atomic::Ordering;
-        counter
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |used| {
-                used.checked_add(bytes)
-                    .filter(|total| *total <= METADATA_MEMORY_BUDGET)
-            })
-            .map_err(|_| anyhow::anyhow!("too much metadata being read at once"))?;
+        // boucle explicite (comportement de `fetch_update`, obsolète depuis Rust 1.99)
+        let mut used = counter.load(Ordering::SeqCst);
+        loop {
+            let total = used
+                .checked_add(bytes)
+                .filter(|total| *total <= METADATA_MEMORY_BUDGET)
+                .ok_or_else(|| anyhow::anyhow!("too much metadata being read at once"))?;
+            match counter.compare_exchange_weak(used, total, Ordering::SeqCst, Ordering::SeqCst) {
+                Ok(_) => break,
+                Err(actual) => used = actual,
+            }
+        }
         Ok(Self { counter, bytes })
     }
 }

@@ -18,7 +18,7 @@ tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-single-instance = "2"
 tauri-plugin-dialog = "2"
 
-librqbit = { version = "9.0.1", default-features = false, features = ["rust-tls"] }
+librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls"] }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -41,8 +41,8 @@ percent-encoding = "2"
 # dossiers surveillés : ReadDirectoryChangesW sous Windows, pas de scrutation périodique
 # mêmes versions que librqbit (copies corrigées) : résolveur DNS global et trackers HTTPS seuls
 librqbit-dualstack-sockets = "0.7"
-librqbit-tracker-comms = "9.0.1"
-librqbit-core = { version = "9.0.1", default-features = false }
+librqbit-tracker-comms = "9.1.0"
+librqbit-core = { version = "9.1.0", default-features = false }
 # flux RSS (lecteur XML sans chargement externe), même version que celle de Tauri
 quick-xml = "0.42"
 # filtres RSS en expression régulière (temps linéaire garanti, pas de retour arrière)

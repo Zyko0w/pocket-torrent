@@ -64,8 +64,9 @@ impl IpRanges {
     }
 
     /// Pocket Torrent : l'application télécharge elle-même les listes en ligne (VPN, DNS chiffré)
-    /// et passe un fichier local ; cette fonction ne sert plus qu'aux adresses `file:`.
-    pub async fn load_from_url(url: &str) -> Result<Self> {
+    /// et passe un fichier local ; cette fonction ne sert plus qu'aux adresses `file:`. Le client
+    /// HTTP (ajouté en 9.1.0 pour la même faille) est ignoré : rien n'est téléchargé ici.
+    pub async fn load_from_url(_client: &reqwest::Client, url: &str) -> Result<Self> {
         let parsed_url = Url::parse(url).context("failed to parse URL")?;
 
         if parsed_url.scheme() == "file" {
@@ -227,15 +228,22 @@ mod tests {
             .unwrap();
         assert!(format!("{err:#}").contains("too large"), "{err:#}");
 
-        // téléchargement direct par le moteur : refusé (voir `load_from_url`)
+        // téléchargement direct par le moteur : refusé (voir `load_from_url`), même avec un
+        // client fourni ; le faux serveur ne doit recevoir aucune connexion
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/liste.p2p", server.local_addr().unwrap());
         assert!(
-            IpRanges::load_from_url("http://127.0.0.1:9/liste.p2p")
+            IpRanges::load_from_url(&reqwest::Client::new(), &url)
                 .await
                 .is_err()
         );
+        let contacted =
+            tokio::time::timeout(std::time::Duration::from_millis(300), server.accept()).await;
+        assert!(
+            contacted.is_err(),
+            "le moteur a contacté le serveur de la liste"
+        );
     }
-
-    use crate::tests::test_util::setup_test_logging;
 
     use super::*;
     use async_compression::tokio::write::GzipEncoder;
@@ -321,14 +329,5 @@ mod tests {
         // Test IPv6 addresses
         assert!(list.has("2001:db8::1".parse().unwrap()));
         assert!(!list.has("2001:db9::1".parse().unwrap()));
-    }
-
-    #[ignore]
-    #[tokio::test]
-    async fn test_list_real_url() {
-        setup_test_logging();
-        let _ = IpRanges::load_from_url("https://raw.githubusercontent.com/Naunter/BT_BlockLists/refs/heads/master/bt_blocklists.gz")
-            .await
-            .unwrap();
     }
 }

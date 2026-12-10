@@ -12,7 +12,7 @@
 [package]
 edition = "2024"
 name = "librqbit-upnp"
-version = "9.0.1"
+version = "9.1.0"
 authors = ["Igor Katson <igor.katson@gmail.com>"]
 build = false
 autolib = false
