@@ -306,6 +306,10 @@ pub struct TorrentEntry {
     pub final_folder: Option<PathBuf>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub incomplete_folder: Option<PathBuf>,
+    /// Torrent créé dans Pocket Torrent à partir de fichiers de l'utilisateur, partagés là où ils
+    /// sont : ces fichiers d'origine ne sont jamais effacés par l'appli (suppression, envoi en ligne).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub created: bool,
 }
 
 /// Magnet en attente de ses métadonnées.

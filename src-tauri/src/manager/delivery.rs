@@ -235,6 +235,11 @@ impl Manager {
     async fn delete_local_copy(&self, key: &JobKey, dest: Dest) -> anyhow::Result<()> {
         match key {
             JobKey::Torrent(hash) => {
+                // torrent créé ici : fichiers d'origine de l'utilisateur, jamais effacés
+                if self.data.lock().torrents.get(hash).is_some_and(|e| e.created) {
+                    tracing::info!("torrent créé envoyé en ligne : fichiers d'origine gardés");
+                    return Ok(());
+                }
                 self.engine.delete(hash, true).await.context("fichiers envoyés, mais suppression locale impossible")?;
                 if let Some(entry) = self.data.lock().torrents.get_mut(hash) {
                     entry.removed = true;

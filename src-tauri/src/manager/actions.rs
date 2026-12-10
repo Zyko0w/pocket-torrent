@@ -241,9 +241,14 @@ impl Manager {
 
         match &key {
             JobKey::Torrent(hash) => {
-                let removed = self.data.lock().torrents.get(hash).is_some_and(|e| e.removed);
+                let (removed, created) =
+                    self.data.lock().torrents.get(hash).map_or((false, false), |e| (e.removed, e.created));
                 if !removed {
-                    self.engine.delete(hash, delete_files).await?;
+                    // torrent créé ici : ses fichiers sont les originaux de l'utilisateur, jamais effacés
+                    if created && delete_files {
+                        tracing::info!("torrent créé retiré : fichiers d'origine gardés");
+                    }
+                    self.engine.delete(hash, delete_files && !created).await?;
                 }
                 self.data.lock().torrents.remove(hash);
             }

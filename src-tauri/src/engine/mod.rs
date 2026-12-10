@@ -53,6 +53,7 @@ pub struct Engine {
 
 mod add;
 mod config;
+mod create;
 #[cfg(test)]
 mod tests;
 mod views;
@@ -61,6 +62,7 @@ pub use add::looks_like_path;
 use add::*;
 use config::*;
 pub use config::{Binding, EngineConfig, ProxyUrl, limits_config};
+pub use create::parse_trackers;
 use views::*;
 pub use views::{EngineState, FileView, PeerView, PieceMap, Preview, TorrentView, TrackerView};
 

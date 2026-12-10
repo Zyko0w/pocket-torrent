@@ -158,3 +158,20 @@ pub async fn speed_history(
 pub async fn clipboard_magnet(state: State<'_, AppState>) -> CommandResult<Option<crate::manager::ClipboardMagnet>> {
     Ok(state.manager.clipboard_magnet())
 }
+
+/// Crée le torrent d'un fichier ou dossier choisi dans la fenêtre « Ouvrir », et le partage.
+#[tauri::command]
+pub async fn create_torrent(
+    state: State<'_, AppState>,
+    path: PathBuf,
+    options: crate::manager::CreateOptions,
+) -> CommandResult<crate::manager::CreatedView> {
+    state.manager.create_torrent(&path, options).await.map_err(message)
+}
+
+/// Enregistre le fichier .torrent d'un torrent de la liste (fenêtre « Enregistrer » : .torrent seulement).
+#[tauri::command]
+pub async fn export_torrent_file(state: State<'_, AppState>, id: String, path: PathBuf) -> CommandResult<()> {
+    let path = export_path(path, &["torrent"])?;
+    state.manager.export_torrent_file(&id, &path).map_err(message)
+}

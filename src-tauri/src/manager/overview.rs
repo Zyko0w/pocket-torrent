@@ -93,6 +93,7 @@ fn base_job(id: String, kind: &'static str, common: &Common) -> JobView {
         search_secs: None,
         peers_found: None,
         scan: common.scan.clone(),
+        created: false,
     }
 }
 
@@ -111,6 +112,7 @@ fn torrent_job(hash: &str, entry: &TorrentEntry, view: Option<&TorrentView>) -> 
     job.file_count = entry.file_count;
     job.selected_files = entry.selected_files;
     job.limit_kbps = entry.limit_kbps;
+    job.created = entry.created;
     job.source_file = entry.source_file.as_deref().filter(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned());
 
     let Some(view) = view else {

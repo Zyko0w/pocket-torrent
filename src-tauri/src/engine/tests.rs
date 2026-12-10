@@ -175,6 +175,52 @@ mod sandbox_tests {
         engine.stop().await;
     }
 
+    /// Torrent créé à partir d'un dossier : partagé tout de suite (complet, sans téléchargement),
+    /// lien magnet et fichier .torrent cohérents avec lui.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn created_torrent_is_shared_complete_with_its_magnet_and_file() {
+        let sandbox = Sandbox::new();
+        let engine = sandbox.engine().await;
+        let pack = sandbox.root.join("À partager").join("Mon logiciel");
+        std::fs::create_dir_all(pack.join("doc")).unwrap();
+        std::fs::write(pack.join("setup.exe"), vec![5u8; 200_000]).unwrap();
+        std::fs::write(pack.join("doc").join("lisez-moi.txt"), b"bonjour").unwrap();
+        let tracker = "udp://tracker.exemple.org:6969/announce".to_owned();
+
+        let created = engine.build_torrent(&pack, vec![tracker.clone()], false).await.unwrap();
+        assert_eq!((created.name.as_str(), created.file_count, created.size), ("Mon logiciel", 2, 200_007));
+        assert!(engine.torrents().iter().all(|t| t.info_hash != created.hash), "pas encore dans le moteur");
+        engine.seed_created(&created).await.unwrap();
+
+        let view = wait_finished(&engine, &created.hash).await;
+        assert!(view.finished, "complet sans rien télécharger ({:?}, {:?})", view.state, view.error);
+        assert_eq!(view.output_folder, pack);
+        let magnet = engine.magnet(&created.hash).unwrap();
+        assert!(magnet.contains(&format!("xt=urn:btih:{}", created.hash)), "{magnet}");
+        assert!(magnet.contains("tracker.exemple.org"), "{magnet}");
+        assert_eq!(engine.export_info(&created.hash).unwrap().0, created.bytes, ".torrent identique");
+        assert!(engine.seed_created(&created).await.is_err(), "déjà dans la liste");
+        engine.stop().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn private_flag_and_empty_folders() {
+        let sandbox = Sandbox::new();
+        let engine = sandbox.engine().await;
+        let file = sandbox.root.join("seul.bin");
+        std::fs::write(&file, vec![1u8; 50_000]).unwrap();
+        let created = engine.build_torrent(&file, Vec::new(), true).await.unwrap();
+        assert_eq!((created.file_count, created.size), (1, 50_000));
+        let meta = librqbit::torrent_from_bytes(&created.bytes).unwrap();
+        assert!(meta.info.data.private, "torrent privé (BEP 27)");
+
+        let empty = sandbox.root.join("vide");
+        std::fs::create_dir_all(&empty).unwrap();
+        assert!(engine.build_torrent(&empty, Vec::new(), false).await.is_err(), "dossier vide refusé");
+        assert!(engine.build_torrent(&sandbox.root.join("absent"), Vec::new(), false).await.is_err());
+        engine.stop().await;
+    }
+
     /// Faux proxy SOCKS5 (127.0.0.1) : note les identifiants et chaque destination demandée,
     /// puis refuse la connexion (rien ne sort vers Internet).
     async fn fake_socks5() -> (u16, Arc<Mutex<Vec<String>>>) {

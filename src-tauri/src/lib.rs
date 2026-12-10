@@ -110,6 +110,8 @@ pub fn run() {
             commands::cancel_shutdown,
             commands::prepare_for_update,
             commands::reset_traffic_stats,
+            commands::create_torrent,
+            commands::export_torrent_file,
         ])
         .run(tauri::generate_context!())
         .expect("erreur au lancement de Pocket Torrent");

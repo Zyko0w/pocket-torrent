@@ -43,6 +43,8 @@ pub struct JobView {
     pub peers_found: Option<usize>,
     /// Analyse Microsoft Defender du téléchargement terminé.
     pub scan: Option<Scan>,
+    /// Torrent créé dans Pocket Torrent : ses fichiers (les originaux) ne sont jamais effacés.
+    pub created: bool,
 }
 
 #[derive(Serialize)]
