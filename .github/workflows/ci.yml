@@ -129,9 +129,21 @@ jobs:
         working-directory: src-tauri/vendor/librqbit-utp
         run: cargo test --lib --target-dir ../../target/utp-tests
 
-      - uses: taiki-e/install-action@9983c65e42da123ff25d1f78505eb6de315aa172 # v2
-        with:
-          tool: cargo-audit
+      # installé à la main : taiki-e/install-action appelle `unzip`, absent de l'image Windows.
+      # Version et empreinte SHA-256 figées ; les mettre à jour ensemble.
+      - name: Installer cargo-audit
+        shell: pwsh
+        run: |
+          $version = '0.22.2'
+          $sha256 = '0a7316540862c13d954f648917ceacca593747baed6eec180fafa590be2710ab'
+          $name = "cargo-audit-x86_64-pc-windows-msvc-v$version"
+          $zip = Join-Path $env:RUNNER_TEMP "$name.zip"
+          Invoke-WebRequest "https://github.com/rustsec/rustsec/releases/download/cargo-audit/v$version/$name.zip" -OutFile $zip
+          $actual = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          if ($actual -ne $sha256) { throw "Empreinte inattendue : $actual" }
+          Expand-Archive $zip -DestinationPath $env:RUNNER_TEMP -Force
+          Copy-Item (Join-Path $env:RUNNER_TEMP "$name\cargo-audit.exe") "$env:USERPROFILE\.cargo\bin\"
+          cargo audit --version
 
       - name: Rust — failles connues (RustSec)
         working-directory: src-tauri
