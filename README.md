@@ -38,6 +38,7 @@ les fichiers terminés en ligne avec un lien de partage.
 - Catégories avec dossier dédié et dossier des téléchargements en cours.
 - **Flux RSS de séries** : ajout automatique des nouveaux épisodes (RSS, Atom, Jackett, Prowlarr, filtres regex).
 - Partage avec ratio et durée maximum.
+- **Création de torrents** à partir d'un fichier ou d'un dossier, partagés aussitôt : lien magnet à copier et fichier `.torrent` à enregistrer (public ou privé, trackers au choix). Les fichiers d'origine ne sont jamais effacés par l'application.
 
 ### 🛡️ Confidentialité
 - **Tunnel WireGuard intégré** (import du `.conf` du fournisseur), limité aux téléchargements.

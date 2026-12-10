@@ -43,7 +43,7 @@ describe('envoi en ligne', () => {
     mocked.mockResolvedValue({ added: 1, failed: [], errors: [] })
     render(
       <ToastProvider>
-        <Composer prefill='magnet:?xt=urn:btih:aa' onPrefillUsed={vi.fn()} categories={[]} defaultCategory='' onChooseFiles={vi.fn()} onAdded={vi.fn()} />
+        <Composer prefill='magnet:?xt=urn:btih:aa' onPrefillUsed={vi.fn()} categories={[]} defaultCategory='' onChooseFiles={vi.fn()} onAdded={vi.fn()} onCreateTorrent={vi.fn()} />
       </ToastProvider>
     )
     fireEvent.click(screen.getByRole('combobox', { name: 'Destination' }))

@@ -4,6 +4,7 @@ import { api, errorMessage, type Job, type Overview } from '../api'
 import { plural } from '../format'
 import { SORTS, loadSort, saveSort, searchJobs, sortJobs, type SortKey } from '../jobList'
 import { AddDialog, type AddRequest } from './AddDialog'
+import { CreateTorrentDialog } from './CreateTorrentDialog'
 import { Composer } from './Composer'
 import { Select } from './Select'
 import { DeleteDialog } from './DeleteDialog'
@@ -27,6 +28,7 @@ export function Downloads ({ view, overview, jobs, category, refresh, prefill, o
   const [sort, setSort] = useState<SortKey>(loadSort)
   const [choosing, setChoosing] = useState<AddRequest | null>(null)
   const [deleting, setDeleting] = useState<Job | null>(null)
+  const [creating, setCreating] = useState(false)
 
   const categories = overview?.categories ?? []
   const categoryNames = useMemo(() => new Map(categories.map((c) => [c.id, c.name])), [categories])
@@ -101,6 +103,7 @@ export function Downloads ({ view, overview, jobs, category, refresh, prefill, o
           defaultCategory={category}
           onChooseFiles={setChoosing}
           onAdded={onAdded}
+          onCreateTorrent={() => setCreating(true)}
         />
       )}
 
@@ -146,6 +149,7 @@ export function Downloads ({ view, overview, jobs, category, refresh, prefill, o
 
       <AddDialog request={choosing} onClose={() => setChoosing(null)} onAdded={(name) => { toast(`« ${name} » ajouté`); onAdded() }} />
       <DeleteDialog job={deleting} onCancel={() => setDeleting(null)} onConfirm={confirmDelete} />
+      <CreateTorrentDialog open={creating} onClose={() => setCreating(false)} onCreated={onAdded} />
     </>
   )
 }

@@ -1,7 +1,8 @@
 import { memo, useState } from 'react'
 import { ArrowClockwise, CaretDown, CloudArrowUp, FolderOpen, HardDrives, LinkSimple, Pause, Play, WarningCircle, X } from '@phosphor-icons/react'
 import { api, copyText, errorMessage, type Job } from '../api'
-import { PRIORITY_LABELS, formatSpeed, percent } from '../format'
+import { save } from '@tauri-apps/plugin-dialog'
+import { PRIORITY_LABELS, formatSpeed, percent, torrentFileName } from '../format'
 import { hostLabel } from '../uploadHosts'
 import { JobDetails, detailsOf, type Detail } from './JobDetails'
 import { jobMenu } from './jobMenu'
@@ -65,7 +66,11 @@ export const JobRow = memo(function JobRow ({ job, categoryName, onDelete, onCha
   const resumeLabel = job.status === 'error' ? 'Réessayer' : job.status === 'done' ? 'Partager à nouveau' : 'Reprendre'
   const pauseLabel = job.status === 'seeding' ? 'Arrêter le partage' : 'Mettre en pause'
   const removeLabel = finished || job.status === 'error' ? 'Supprimer…' : 'Arrêter et supprimer…'
-  const menu = jobMenu(job, { run, openLimit: () => setLimitOpen(true), openSend: () => setSending(true), onDelete })
+  const saveTorrentFile = async () => {
+    const target = await save({ defaultPath: torrentFileName(name), filters: [{ name: 'Fichier torrent', extensions: ['torrent'] }] })
+    if (target) await run(() => api.exportTorrentFile(job.id, target), 'Fichier .torrent enregistré')
+  }
+  const menu = jobMenu(job, { run, openLimit: () => setLimitOpen(true), openSend: () => setSending(true), saveTorrentFile, onDelete })
   const figure = figureOf(job)
 
   return (

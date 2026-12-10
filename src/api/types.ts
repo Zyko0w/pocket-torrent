@@ -75,6 +75,8 @@ export interface Job {
   peersFound: number | null
   /** Analyse Microsoft Defender du téléchargement terminé (option des réglages). */
   scan: Scan | null
+  /** Torrent créé dans Pocket Torrent : ses fichiers (les originaux) ne sont jamais effacés. */
+  created: boolean
 }
 
 export type Scan =
@@ -263,6 +265,18 @@ export interface SendOptions {
 }
 
 export interface AddReport { added: number; failed: string[]; errors: string[] }
+
+/** Choix de la fenêtre « Créer un torrent ». */
+export interface CreateOptions {
+  /** Trackers, un par ligne (vide : le torrent se trouve par la DHT). */
+  trackers: string
+  /** Torrent privé (BEP 27), pour un tracker privé. */
+  private: boolean
+  category: string | null
+}
+
+/** Torrent créé et déjà partagé. */
+export interface CreatedView { id: string; name: string; size: number; fileCount: number; magnet: string }
 
 export interface PerfSnapshot {
   uptimeSecs: number

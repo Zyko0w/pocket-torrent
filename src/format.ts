@@ -33,3 +33,9 @@ export function formatDate (ms: number): string {
 }
 
 export const PRIORITY_LABELS = { high: 'Haute', normal: 'Normale', low: 'Basse' } as const
+
+/** Nom de fichier proposé pour un .torrent : celui du torrent, sans caractère interdit par Windows. */
+export function torrentFileName (name: string): string {
+  const clean = name.replace(/[\\/:*?"<>|\p{Cc}]/gu, '_').trim().replace(/\.+$/, '')
+  return `${clean || 'torrent'}.torrent`
+}

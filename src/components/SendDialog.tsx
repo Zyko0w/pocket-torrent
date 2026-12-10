@@ -52,7 +52,8 @@ export function SendDialog ({ job, onClose, onSent }: SendDialogProps) {
     if (!options) return
     setBusy(true)
     try {
-      await api.sendOnline(job.id, options)
+      // torrent créé ici : fichiers d’origine jamais effacés (refusé aussi côté Rust)
+      await api.sendOnline(job.id, job.created ? { ...options, deleteLocal: false } : options)
       toast(`Envoi sur ${host.label} lancé`)
       onSent()
       onClose()
@@ -94,6 +95,7 @@ export function SendDialog ({ job, onClose, onSent }: SendDialogProps) {
                   </div>
                 </>
               )}
+              {!job.created && (
               <label className='check'>
                 <input type='checkbox' checked={options.deleteLocal} onChange={(e) => set({ deleteLocal: e.target.checked })} />
                 <span>
@@ -101,6 +103,7 @@ export function SendDialog ({ job, onClose, onSent }: SendDialogProps) {
                   <small>Attention : une fois effacés de {host.label}, les fichiers ne seront plus nulle part.</small>
                 </span>
               </label>
+              )}
             </>
           )}
         </div>

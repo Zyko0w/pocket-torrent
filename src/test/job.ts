@@ -33,6 +33,7 @@ export function makeJob (overrides: Partial<Job> = {}): Job {
     searchSecs: null,
     peersFound: null,
     scan: null,
+    created: false,
     ...overrides
   }
 }

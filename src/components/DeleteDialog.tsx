@@ -19,7 +19,9 @@ export function DeleteDialog ({ job, onCancel, onConfirm }: DeleteDialogProps) {
   const online = Boolean(job?.delivery?.links.length) && job?.delivery?.deletable !== false
   const source = job?.sourceFile ?? null
   // fichiers déjà envoyés puis effacés du PC : rien à supprimer localement
-  const filesOnDisk = Boolean(job && !(job.kind === 'torrent' && !job.inEngine) && !job.id.startsWith('p:'))
+  // torrent créé ici : ses fichiers sont les originaux, jamais effacés (refusé aussi côté Rust)
+  const original = Boolean(job?.created)
+  const filesOnDisk = Boolean(job && !original && !(job.kind === 'torrent' && !job.inEngine) && !job.id.startsWith('p:'))
 
   // un téléchargement inachevé n'a pas d'intérêt à être gardé : case cochée par défaut
   const jobId = job?.id
@@ -57,6 +59,9 @@ export function DeleteDialog ({ job, onCancel, onConfirm }: DeleteDialogProps) {
                 </small>
               </span>
             </label>
+          )}
+          {original && (
+            <p className='help' style={{ margin: 0 }}>Torrent créé dans Pocket Torrent : tes fichiers d’origine restent en place, seul le partage s’arrête.</p>
           )}
           {source && (
             <label className='check'>

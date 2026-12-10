@@ -1,7 +1,7 @@
 // Appels au moteur Rust (commandes Tauri, voir src-tauri/src/commands/) et petites aides.
 import { invoke } from '@tauri-apps/api/core'
 import type {
-  AddOptions, AddReport, FeedStatus, GameModeSwitch, Job, NetworkAdapter, Overview, Peer, PerfSnapshot, PieceMap,
+  AddOptions, AddReport, CreateOptions, CreatedView, FeedStatus, GameModeSwitch, Job, NetworkAdapter, Overview, Peer, PerfSnapshot, PieceMap,
   Preview, Priority, SecretsInput, SendOptions, Settings, SettingsView, SpeedHistory, TorrentFile, Tracker,
   TrafficStats, TunnelInfo
 } from './types'
@@ -73,6 +73,8 @@ export const api = {
   /** Arrête proprement le moteur (état sauvegardé, redirections de ports retirées) avant l'installeur. */
   prepareForUpdate: () => invoke<void>('prepare_for_update'),
   resetTrafficStats: () => invoke<TrafficStats>('reset_traffic_stats'),
+  createTorrent: (path: string, options: CreateOptions) => invoke<CreatedView>('create_torrent', { path, options }),
+  exportTorrentFile: (id: string, path: string) => invoke<void>('export_torrent_file', { id, path }),
   /** Envoie un .torrent déposé dans la fenêtre (en binaire) ; renvoie le chemin où il est rangé. */
   dropTorrentFile: (name: string, bytes: Uint8Array) =>
     invoke<string>('drop_torrent_file', bytes, { headers: { 'x-file-name': encodeURIComponent(name) } }),

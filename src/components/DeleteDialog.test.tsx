@@ -30,4 +30,13 @@ describe('DeleteDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Supprimer' }))
     expect(onConfirm).toHaveBeenCalledWith(false, false, false)
   })
+
+  it('torrent créé ici : fichiers d’origine jamais proposés à l’effacement', () => {
+    const onConfirm = vi.fn()
+    render(<DeleteDialog job={makeJob({ status: 'seeding', created: true })} onCancel={vi.fn()} onConfirm={onConfirm} />)
+    expect(screen.queryByRole('checkbox', { name: /fichiers du disque/ })).toBeNull()
+    expect(screen.getByText(/fichiers d’origine restent en place/)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Supprimer' }))
+    expect(onConfirm).toHaveBeenCalledWith(false, false, false)
+  })
 })

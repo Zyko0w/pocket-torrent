@@ -1,4 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react'
+import { invoke } from '@tauri-apps/api/core'
+import { save } from '@tauri-apps/plugin-dialog'
 import { describe, expect, it, vi } from 'vitest'
 import { isFinished } from '../api'
 import defaults from '../test/defaultSettings.json'
@@ -7,6 +9,7 @@ import { JobRow } from './JobRow'
 import { ToastProvider } from './Toast'
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(async () => null) }))
+vi.mock('@tauri-apps/plugin-dialog', () => ({ open: vi.fn(), save: vi.fn() }))
 
 function renderRow (job = makeJob(), onDelete = vi.fn()) {
   render(
@@ -137,5 +140,14 @@ describe('JobRow (limite de vitesse)', () => {
   it('la limite choisie s’affiche sur la ligne', () => {
     renderRow(makeJob({ limitKbps: 500 }))
     expect(screen.getByText(/max 500 Ko\/s/)).toBeTruthy()
+  })
+
+  it('enregistre le fichier .torrent d’un torrent depuis le menu', async () => {
+    vi.mocked(save).mockResolvedValue(String.raw`C:\x\Film.torrent`)
+    renderRow(makeJob({ id: 't:abc', name: 'Film', status: 'seeding', inEngine: true }))
+    fireEvent.click(screen.getByRole('button', { name: 'Plus d’actions' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /Enregistrer le fichier \.torrent/ }))
+    await vi.waitFor(() => expect(vi.mocked(invoke)).toHaveBeenCalledWith('export_torrent_file', { id: 't:abc', path: String.raw`C:\x\Film.torrent` }))
+    expect(vi.mocked(save)).toHaveBeenCalledWith(expect.objectContaining({ defaultPath: 'Film.torrent' }))
   })
 })

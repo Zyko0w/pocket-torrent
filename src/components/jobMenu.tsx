@@ -1,6 +1,6 @@
 // Menu « Plus d'actions » d'un téléchargement : les entrées dépendent de son état.
 import {
-  CloudArrowUp, Copy, Gauge, Lightning, MagnetStraight, MagnifyingGlass, Trash
+  CloudArrowUp, Copy, FloppyDisk, Gauge, Lightning, MagnetStraight, MagnifyingGlass, Trash
 } from '@phosphor-icons/react'
 import { api, copyText, isSending, type Job, type Priority } from '../api'
 import { PRIORITY_LABELS } from '../format'
@@ -12,10 +12,12 @@ export interface JobMenuActions {
   run: (action: () => Promise<unknown>, done?: string) => void
   openLimit: () => void
   openSend: () => void
+  /** Enregistre le fichier .torrent (fenêtre « Enregistrer »). */
+  saveTorrentFile: () => void
   onDelete: (job: Job) => void
 }
 
-export function jobMenu (job: Job, { run, openLimit, openSend, onDelete }: JobMenuActions): MenuItem[] {
+export function jobMenu (job: Job, { run, openLimit, openSend, saveTorrentFile, onDelete }: JobMenuActions): MenuItem[] {
   const isTorrent = job.kind === 'torrent'
   const isPending = job.id.startsWith('p:')
   const finished = job.status === 'done' || job.status === 'seeding'
@@ -59,6 +61,9 @@ export function jobMenu (job: Job, { run, openLimit, openSend, onDelete }: JobMe
       separated: true,
       onSelect: () => run(async () => copyText(await api.magnet(job.id)), 'Lien magnet copié')
     })
+  }
+  if (isTorrent && job.inEngine) {
+    menu.push({ label: 'Enregistrer le fichier .torrent…', icon: <FloppyDisk size={16} />, onSelect: saveTorrentFile })
   }
   if (job.link && !isTorrent) {
     const link = job.link

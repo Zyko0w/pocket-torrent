@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { FileArrowUp, Plus, SpinnerGap, WarningCircle } from '@phosphor-icons/react'
+import { FileArrowUp, Plus, ShareNetwork, SpinnerGap, WarningCircle } from '@phosphor-icons/react'
 import { open } from '@tauri-apps/plugin-dialog'
 import { api, errorMessage, type AddOptions, type Dest, type Priority } from '../api'
 import { Select } from './Select'
@@ -17,11 +17,13 @@ interface ComposerProps {
   defaultCategory: string
   onChooseFiles: (request: AddRequest) => void
   onAdded: () => void
+  /** Ouvre la fenêtre « Créer un torrent ». */
+  onCreateTorrent: () => void
 }
 
 const isTorrentLink = (link: string) => /^magnet:/i.test(link) || /\.torrent$/i.test(link)
 
-export function Composer ({ prefill, onPrefillUsed, categories, defaultCategory, onChooseFiles, onAdded }: ComposerProps) {
+export function Composer ({ prefill, onPrefillUsed, categories, defaultCategory, onChooseFiles, onAdded, onCreateTorrent }: ComposerProps) {
   const toast = useToast()
   const textarea = useRef<HTMLTextAreaElement>(null)
   const [links, setLinks] = useState('')
@@ -129,6 +131,9 @@ export function Composer ({ prefill, onPrefillUsed, categories, defaultCategory,
         />
         <button type='button' className='btn btn-ghost' title='Ouvrir un ou plusieurs fichiers .torrent' onClick={openTorrentFiles} disabled={busy}>
           <FileArrowUp size={16} /> .torrent
+        </button>
+        <button type='button' className='btn btn-ghost' title='Créer un torrent à partir d’un fichier ou d’un dossier, et le partager' onClick={onCreateTorrent}>
+          <ShareNetwork size={16} /> Créer
         </button>
         <button type='submit' className='btn btn-primary' disabled={busy}>
           {busy ? <SpinnerGap size={16} className='spin' /> : <Plus size={16} weight='bold' />}
