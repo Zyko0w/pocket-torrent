@@ -54,78 +54,91 @@ impl Manager {
 
         match &key {
             JobKey::Torrent(hash) => {
-                let view = self
-                    .engine
-                    .torrents()
-                    .into_iter()
-                    .find(|v| &v.info_hash == hash)
-                    .context("Torrent introuvable.")?;
-                let move_pending = self
-                    .data
-                    .lock()
-                    .torrents
-                    .get(hash)
-                    .is_some_and(|e| e.final_folder.is_some() && e.common.finished_at.is_some());
-                if view.finished && move_pending {
-                    // déplacement vers le dossier final raté : nouvel essai
-                    let paused = !self.settings.read().seed_when_done;
-                    let manager = self.clone();
-                    let hash = hash.clone();
-                    tauri::async_runtime::spawn(async move { manager.move_to_final_folder(&hash, paused).await });
+                if !self.resume_torrent(&key, hash, force).await? {
                     return Ok(());
                 }
-                if view.finished || view.state == EngineState::Error {
-                    // partager un torrent terminé, ou relancer un torrent en erreur
-                    self.engine.resume(hash).await?;
-                    if let Some(entry) = self.data.lock().torrents.get_mut(hash) {
-                        entry.common.hold = None;
-                    }
-                } else {
-                    if let Some(problem) =
-                        self.space_problem(&view.output_folder, view.wanted_bytes.saturating_sub(view.progress_bytes))
-                    {
-                        bail!(problem);
-                    }
-                    if force {
-                        if let Some(entry) = self.data.lock().torrents.get_mut(hash) {
-                            entry.common.forced = true;
-                        }
-                        self.release(&key).await;
-                    } else if let Some(entry) = self.data.lock().torrents.get_mut(hash) {
-                        entry.common.hold = Some(Hold::Queue);
-                        entry.common.warning = None;
-                    }
-                }
             }
-            JobKey::Direct(id) => {
-                {
-                    let mut data = self.data.lock();
-                    let entry = data.direct_mut(id).context("Téléchargement introuvable.")?;
-                    if entry.common.finished_at.is_some() {
-                        bail!("Ce téléchargement est déjà terminé.");
-                    }
-                    entry.common.error = None;
-                    entry.common.error_notified = false;
-                    entry.common.warning = None;
-                    entry.common.forced = force;
-                    entry.common.hold = Some(Hold::Queue);
-                }
-                if force {
-                    self.release(&key).await;
-                }
-            }
-            JobKey::Pending(id) => {
-                let retry = {
-                    let mut data = self.data.lock();
-                    let pending = data.pending_mut(id).context("Téléchargement introuvable.")?;
-                    pending.common.error.take().is_some()
-                };
-                if retry && !self.tasks.lock().contains_key(&key.id()) {
-                    self.spawn_pending(id.clone());
-                }
-            }
+            JobKey::Direct(id) => self.resume_direct(&key, id, force).await?,
+            JobKey::Pending(id) => self.retry_pending(&key, id)?,
         }
         self.save_now();
+        Ok(())
+    }
+
+    /// Torrent : déplacement raté retenté, partage d'un torrent terminé, torrent en erreur
+    /// relancé, ou retour dans la file (tout de suite si `force`). Renvoie faux quand le
+    /// déplacement est relancé en tâche de fond (il enregistre lui-même son résultat).
+    async fn resume_torrent(self: &Arc<Self>, key: &JobKey, hash: &str, force: bool) -> anyhow::Result<bool> {
+        let view = self.engine.torrents().into_iter().find(|v| v.info_hash == hash).context("Torrent introuvable.")?;
+        let move_pending = self
+            .data
+            .lock()
+            .torrents
+            .get(hash)
+            .is_some_and(|e| e.final_folder.is_some() && e.common.finished_at.is_some());
+        if view.finished && move_pending {
+            // déplacement vers le dossier final raté : nouvel essai
+            let paused = !self.settings.read().seed_when_done;
+            let manager = self.clone();
+            let hash = hash.to_owned();
+            tauri::async_runtime::spawn(async move { manager.move_to_final_folder(&hash, paused).await });
+            return Ok(false);
+        }
+        if view.finished || view.state == EngineState::Error {
+            // partager un torrent terminé, ou relancer un torrent en erreur
+            self.engine.resume(hash).await?;
+            if let Some(entry) = self.data.lock().torrents.get_mut(hash) {
+                entry.common.hold = None;
+            }
+            return Ok(true);
+        }
+        if let Some(problem) =
+            self.space_problem(&view.output_folder, view.wanted_bytes.saturating_sub(view.progress_bytes))
+        {
+            bail!(problem);
+        }
+        if force {
+            if let Some(entry) = self.data.lock().torrents.get_mut(hash) {
+                entry.common.forced = true;
+            }
+            self.release(key).await;
+        } else if let Some(entry) = self.data.lock().torrents.get_mut(hash) {
+            entry.common.hold = Some(Hold::Queue);
+            entry.common.warning = None;
+        }
+        Ok(true)
+    }
+
+    /// Lien direct : erreur effacée, retour dans la file (tout de suite si `force`).
+    async fn resume_direct(self: &Arc<Self>, key: &JobKey, id: &str, force: bool) -> anyhow::Result<()> {
+        {
+            let mut data = self.data.lock();
+            let entry = data.direct_mut(id).context("Téléchargement introuvable.")?;
+            if entry.common.finished_at.is_some() {
+                bail!("Ce téléchargement est déjà terminé.");
+            }
+            entry.common.error = None;
+            entry.common.error_notified = false;
+            entry.common.warning = None;
+            entry.common.forced = force;
+            entry.common.hold = Some(Hold::Queue);
+        }
+        if force {
+            self.release(key).await;
+        }
+        Ok(())
+    }
+
+    /// Recherche des infos d'un magnet en échec : relancée (une seule à la fois).
+    fn retry_pending(self: &Arc<Self>, key: &JobKey, id: &str) -> anyhow::Result<()> {
+        let retry = {
+            let mut data = self.data.lock();
+            let pending = data.pending_mut(id).context("Téléchargement introuvable.")?;
+            pending.common.error.take().is_some()
+        };
+        if retry && !self.tasks.lock().contains_key(&key.id()) {
+            self.spawn_pending(id.to_owned());
+        }
         Ok(())
     }
 
