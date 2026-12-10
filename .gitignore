@@ -5,6 +5,7 @@ src-tauri/target/
 src-tauri/tunnel/target/
 src-tauri/gen/schemas/
 *.tsbuildinfo
+.vitest/
 
 # installateurs générés
 Installateur/*.exe
