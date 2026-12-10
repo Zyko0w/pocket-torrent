@@ -15,9 +15,7 @@ use reqwest::header::{CONTENT_LENGTH, CONTENT_TYPE};
 use serde::Deserialize;
 use tokio::io::AsyncSeekExt;
 
-use super::http::{
-    check_status, clean_name, file_size, file_stream, send, share_url, signed_url, valid_id, with_progress,
-};
+use super::http::{check_status, clean_name, file_size, file_stream, send, share_url, signed_url, valid_id};
 use super::{FileHost, Hosted, Uploaded};
 use crate::secrets::{self, Secret};
 
@@ -100,17 +98,7 @@ impl FileHost for Vikingfile {
             bail!("découpage de l'envoi VikingFile incohérent");
         }
 
-        let sent = Arc::new(AtomicU64::new(0));
-        let mut etags = Vec::with_capacity(init.urls.len());
-        for (index, url) in init.urls.iter().enumerate() {
-            let url = signed_url(url)?;
-            let offset = index as u64 * init.part_size;
-            let len = init.part_size.min(size - offset);
-            let etag = with_progress(put_part(client, &url, path, offset, len, &sent), &sent, on_progress)
-                .await
-                .with_context(|| format!("partie {} sur {}", index + 1, init.number_parts))?;
-            etags.push(etag);
-        }
+        let etags = upload_parts(client, &init, path, size, on_progress).await?;
 
         let mut fields: Vec<(String, String)> = vec![
             ("key".into(), init.key),
@@ -149,7 +137,57 @@ impl FileHost for Vikingfile {
     }
 }
 
-/// Envoie une partie vers son adresse signée (jusqu'à 3 essais) ; renvoie son ETag.
+/// Envoie les parties, plusieurs en même temps (voir `http::parallel_parts`) ; renvoie leurs ETag
+/// dans l'ordre des parties. Progression : somme des octets envoyés par chaque partie.
+async fn upload_parts(
+    client: &reqwest::Client,
+    init: &UploadUrls,
+    path: &Path,
+    size: u64,
+    on_progress: &mut (dyn FnMut(u64) + Send),
+) -> anyhow::Result<Vec<String>> {
+    use futures::StreamExt;
+
+    let counters: Vec<Arc<AtomicU64>> = init.urls.iter().map(|_| Arc::new(AtomicU64::new(0))).collect();
+    // liste construite d'abord : un flux de fermetures paresseuses ne serait pas `Send`
+    let parts: Vec<_> = init
+        .urls
+        .iter()
+        .enumerate()
+        .map(|(index, url)| {
+            let url = signed_url(url);
+            let offset = index as u64 * init.part_size;
+            let len = init.part_size.min(size - offset);
+            let counter = counters[index].clone();
+            async move {
+                let etag = put_part(client, &url?, path, offset, len, &counter)
+                    .await
+                    .with_context(|| format!("partie {} sur {}", index + 1, init.number_parts))?;
+                anyhow::Ok((index, etag))
+            }
+        })
+        .collect();
+    let mut uploads = futures::stream::iter(parts).buffer_unordered(super::http::parallel_parts(init.part_size));
+
+    let mut etags: Vec<Option<String>> = vec![None; init.urls.len()];
+    let mut tick = tokio::time::interval(Duration::from_millis(500));
+    loop {
+        tokio::select! {
+            next = uploads.next() => match next {
+                Some(done) => {
+                    let (index, etag) = done?;
+                    etags[index] = Some(etag);
+                }
+                None => break,
+            },
+            _ = tick.tick() => on_progress(counters.iter().map(|c| c.load(Ordering::Relaxed)).sum()),
+        }
+    }
+    etags.into_iter().map(|etag| etag.context("partie sans confirmation")).collect()
+}
+
+/// Envoie une partie vers son adresse signée (jusqu'à 3 essais) ; renvoie son ETag. `sent` :
+/// octets de cette partie déjà envoyés (remis à zéro à chaque essai).
 async fn put_part(
     client: &reqwest::Client,
     url: &reqwest::Url,
@@ -161,7 +199,7 @@ async fn put_part(
     let mut attempt = 0;
     loop {
         attempt += 1;
-        sent.store(offset, Ordering::Relaxed);
+        sent.store(0, Ordering::Relaxed);
         let result = async {
             let mut file = tokio::fs::File::open(path).await?;
             file.seek(std::io::SeekFrom::Start(offset)).await?;
@@ -280,7 +318,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn parts_are_sent_in_order_then_completed() {
+    async fn parts_are_sent_then_completed_in_order() {
         let (base, state) = fake_server(4000).await;
         let viking = Vikingfile::for_tests(&base, Some("hash_compte"));
         let (path, data) = sandbox_file(10_000);
@@ -295,8 +333,11 @@ mod tests {
         assert_eq!(file.owner_token, "", "l'identifiant du compte n'est jamais gardé avec le lien");
         assert_eq!(progress, 10_000);
         let s = state.lock().unwrap();
-        assert_eq!(s.parts.iter().map(|p| p.0).collect::<Vec<_>>(), vec![1, 2, 3]);
-        assert_eq!(s.parts.iter().flat_map(|p| p.1.clone()).collect::<Vec<_>>(), data, "fichier reconstitué");
+        // parties envoyées en même temps : rangées par numéro, comme le fait le service
+        let mut parts = s.parts.clone();
+        parts.sort_by_key(|p| p.0);
+        assert_eq!(parts.iter().map(|p| p.0).collect::<Vec<_>>(), vec![1, 2, 3], "chaque partie envoyée une fois");
+        assert_eq!(parts.iter().flat_map(|p| p.1.clone()).collect::<Vec<_>>(), data, "fichier reconstitué");
         let form = &s.completed[0];
         assert_eq!(form["key"], "rZ2h9ZqVQi");
         assert_eq!(form["uploadId"], "UP1");

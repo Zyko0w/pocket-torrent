@@ -207,17 +207,16 @@ impl StorageTo {
             .request(client, reqwest::Method::POST, "/upload/init")
             .json(&json!({ "filename": file_name, "content_type": content_type, "size": size }));
         let init: Init = api_json(request, "début de l'envoi").await?;
-        let mut file = tokio::fs::File::open(path).await?;
 
         match init.kind.as_str() {
             "single" => {
                 let url = signed_url(init.upload_url.as_deref())?;
                 let mut body = Vec::with_capacity(size as usize);
-                file.read_to_end(&mut body).await?;
+                tokio::fs::File::open(path).await?.read_to_end(&mut body).await?;
                 put_with_retry(client, &url, bytes::Bytes::from(body)).await?;
                 on_progress(size);
             }
-            "multipart" => self.upload_parts(client, &init, &mut file, size, &mut on_progress).await?,
+            "multipart" => self.upload_parts(client, &init, path, size, &mut on_progress).await?,
             other => bail!("réponse inattendue de storage.to (envoi « {other} »)"),
         }
 
@@ -235,14 +234,19 @@ impl StorageTo {
         Ok(shared)
     }
 
+    /// Envoi en plusieurs parties : adresses signées demandées par lots de 50, au fur et à mesure
+    /// (elles expirent), et dans chaque lot plusieurs parties envoyées en même temps. Chacune est
+    /// lue à sa place dans le fichier ; les confirmations sont remises dans l'ordre des parties.
     async fn upload_parts(
         &self,
         client: &reqwest::Client,
         init: &Init,
-        file: &mut tokio::fs::File,
+        path: &Path,
         size: u64,
         on_progress: &mut impl FnMut(u64),
     ) -> anyhow::Result<()> {
+        use futures::StreamExt;
+
         let upload_id = init.upload_id.clone().context("réponse de storage.to sans identifiant d'envoi")?;
         let owner_token = init.owner_token.clone().context("réponse de storage.to sans jeton de propriétaire")?;
         let part_size = init.part_size.filter(|&s| s >= 5 * 1024 * 1024).context("taille des parties manquante")?;
@@ -252,38 +256,56 @@ impl StorageTo {
         }
         let mut urls: BTreeMap<u32, String> =
             init.initial_urls.iter().filter_map(|(n, url)| Some((n.parse().ok()?, url.clone()))).collect();
+        let parallel = http::parallel_parts(part_size);
 
         let result = async {
-            let mut etags = Vec::new();
+            let mut etags: Vec<(u32, String)> = Vec::with_capacity(total_parts as usize);
             let mut sent = 0u64;
-            for part in 1..=total_parts {
-                if !urls.contains_key(&part) {
-                    // adresses des parties suivantes, par lots
-                    let wanted: Vec<u32> = (part..=total_parts.min(part + 49)).collect();
+            for first in (1..=total_parts).step_by(50) {
+                let batch: Vec<u32> = (first..=total_parts.min(first + 49)).collect();
+                let missing: Vec<u32> = batch.iter().copied().filter(|p| !urls.contains_key(p)).collect();
+                if !missing.is_empty() {
                     let request = self
                         .owned(self.request(client, reqwest::Method::POST, "/upload/parts"), &owner_token)
-                        .json(&json!({ "upload_id": upload_id, "part_numbers": wanted }));
+                        .json(&json!({ "upload_id": upload_id, "part_numbers": missing }));
                     let more: PartUrls = api_json(request, "adresses des parties").await?;
                     urls.extend(more.part_urls.into_iter().map(|p| (p.part_number, p.url)));
                 }
-                let url = signed_url(urls.get(&part).map(String::as_str))?;
-                let len = part_size.min(size - sent) as usize;
-                let mut buffer = vec![0u8; len];
-                file.read_exact(&mut buffer).await?;
-                let response = put_with_retry(client, &url, bytes::Bytes::from(buffer)).await?;
-                let etag = response
-                    .headers()
-                    .get("etag")
-                    .and_then(|v| v.to_str().ok())
-                    .ok_or_else(|| anyhow!("storage.to n'a pas confirmé la partie {part}"))?
-                    .to_owned();
-                etags.push(json!({ "partNumber": part, "etag": etag }));
-                sent += len as u64;
-                on_progress(sent);
+                // liste construite d'abord : un flux de fermetures paresseuses ne serait pas `Send`
+                let parts: Vec<_> = batch
+                    .into_iter()
+                    .map(|part| {
+                        let url = signed_url(urls.get(&part).map(String::as_str));
+                        let offset = u64::from(part - 1) * part_size;
+                        let len = part_size.min(size - offset);
+                        async move {
+                            let url = url?;
+                            let body = http::read_range(path, offset, len).await?;
+                            let response = put_with_retry(client, &url, body).await?;
+                            let etag = response
+                                .headers()
+                                .get("etag")
+                                .and_then(|v| v.to_str().ok())
+                                .ok_or_else(|| anyhow!("storage.to n'a pas confirmé la partie {part}"))?
+                                .to_owned();
+                            anyhow::Ok((part, etag, len))
+                        }
+                    })
+                    .collect();
+                let mut uploads = futures::stream::iter(parts).buffer_unordered(parallel);
+                while let Some(done) = uploads.next().await {
+                    let (part, etag, len) = done?;
+                    etags.push((part, etag));
+                    sent += len;
+                    on_progress(sent);
+                }
             }
+            etags.sort_by_key(|(part, _)| *part);
+            let parts: Vec<serde_json::Value> =
+                etags.into_iter().map(|(part, etag)| json!({ "partNumber": part, "etag": etag })).collect();
             let request = self
                 .owned(self.request(client, reqwest::Method::POST, "/upload/complete-multipart"), &owner_token)
-                .json(&json!({ "upload_id": upload_id, "parts": etags }));
+                .json(&json!({ "upload_id": upload_id, "parts": parts }));
             api_json::<serde_json::Value>(request, "assemblage des parties").await?;
             anyhow::Ok(())
         }
@@ -490,6 +512,11 @@ mod tests {
     struct Fake {
         received: Vec<u8>,
         parts: Vec<(u32, usize)>,
+        /// Parties reçues, rangées par numéro (comme R2) : assemblées à `complete-multipart`.
+        part_bodies: std::collections::BTreeMap<u32, Vec<u8>>,
+        /// Parties en cours de réception en même temps, et le plus grand nombre atteint.
+        in_flight: usize,
+        max_in_flight: usize,
         confirmed: Vec<serde_json::Value>,
         expiry: Vec<(String, u64)>,
         max_downloads: Vec<(String, u64)>,
@@ -539,18 +566,38 @@ mod tests {
             .route(
                 "/r2/{part}",
                 put(|State(s): State<FakeState>, UrlPath(part): UrlPath<String>, body: axum::body::Bytes| async move {
-                    let mut s = s.lock().unwrap();
-                    s.received.extend_from_slice(&body);
-                    if let Ok(n) = part.parse() {
-                        s.parts.push((n, body.len()));
+                    let Ok(n) = part.parse::<u32>() else {
+                        // envoi en un seul morceau
+                        s.lock().unwrap().received.extend_from_slice(&body);
+                        return ([("etag", format!("\"etag-{part}\""))], "");
+                    };
+                    {
+                        let mut s = s.lock().unwrap();
+                        s.in_flight += 1;
+                        s.max_in_flight = s.max_in_flight.max(s.in_flight);
                     }
+                    // réception qui prend un peu de temps, comme sur le réseau
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    let mut s = s.lock().unwrap();
+                    s.in_flight -= 1;
+                    s.parts.push((n, body.len()));
+                    s.part_bodies.insert(n, body.to_vec());
                     ([("etag", format!("\"etag-{part}\""))], "")
                 }),
             )
             .route(
                 "/api/upload/complete-multipart",
-                post(|Json(body): Json<serde_json::Value>| async move {
-                    assert_eq!(body["parts"].as_array().unwrap().len(), 3);
+                post(|State(s): State<FakeState>, Json(body): Json<serde_json::Value>| async move {
+                    // comme R2 : le fichier est assemblé dans l'ordre de la liste, chaque ETag vérifié
+                    let parts = body["parts"].as_array().unwrap();
+                    assert_eq!(parts.len(), 3);
+                    let mut s = s.lock().unwrap();
+                    for part in parts {
+                        let n = part["partNumber"].as_u64().unwrap() as u32;
+                        assert_eq!(part["etag"], format!("\"etag-{n}\""), "ETag de la partie {n}");
+                        let bytes = s.part_bodies[&n].clone();
+                        s.received.extend_from_slice(&bytes);
+                    }
                     Json(json!({ "success": true }))
                 }),
             )
@@ -660,7 +707,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn large_file_is_sent_in_parts_in_order() {
+    async fn large_file_is_sent_in_parallel_parts_and_reassembled_in_order() {
         let (base, state) = fake_server(true).await;
         let client = StorageTo::for_tests(&base);
         let (path, data) = sandbox_file(12 * 1024 * 1024);
@@ -671,7 +718,11 @@ mod tests {
             .unwrap();
         let s = state.lock().unwrap();
         assert_eq!(s.received, data, "fichier reconstitué à l'identique");
-        assert_eq!(s.parts.iter().map(|p| p.0).collect::<Vec<_>>(), vec![1, 2, 3]);
+        let mut parts: Vec<u32> = s.parts.iter().map(|p| p.0).collect();
+        parts.sort_unstable();
+        assert_eq!(parts, vec![1, 2, 3], "chaque partie envoyée une fois");
+        assert!(s.max_in_flight >= 2, "parties envoyées en même temps ({} au plus)", s.max_in_flight);
+        assert!(s.max_in_flight <= 4, "jamais plus de 4 parties à la fois ({})", s.max_in_flight);
         assert_eq!(s.confirmed[0]["collection_id"], "ABC123xyz");
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }

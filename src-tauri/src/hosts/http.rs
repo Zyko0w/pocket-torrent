@@ -80,6 +80,26 @@ impl Multipart {
     }
 }
 
+/// Parties envoyées en même temps (envois en plusieurs parties : storage.to, VikingFile). Une
+/// partie attendait la confirmation de la précédente : sur une bonne connexion, chaque aller-retour
+/// laissait la ligne inoccupée. Mémoire bornée : 64 Mio de parties en vol au plus.
+pub fn parallel_parts(part_size: u64) -> usize {
+    const MAX_PARALLEL: u64 = 4;
+    const MAX_IN_FLIGHT: u64 = 64 * 1024 * 1024;
+    (MAX_IN_FLIGHT / part_size.max(1)).clamp(1, MAX_PARALLEL) as usize
+}
+
+/// `len` octets du fichier à partir de `offset` (une partie d'un envoi en plusieurs parties).
+pub async fn read_range(path: &Path, offset: u64, len: u64) -> anyhow::Result<Bytes> {
+    use tokio::io::AsyncSeekExt;
+    let mut file =
+        tokio::fs::File::open(path).await.with_context(|| format!("fichier introuvable : {}", path.display()))?;
+    file.seek(std::io::SeekFrom::Start(offset)).await?;
+    let mut buffer = vec![0u8; usize::try_from(len)?];
+    file.read_exact(&mut buffer).await?;
+    Ok(Bytes::from(buffer))
+}
+
 /// Attend la requête en donnant la progression (`sent`) toutes les demi-secondes.
 pub async fn with_progress<T>(
     future: impl Future<Output = anyhow::Result<T>>,

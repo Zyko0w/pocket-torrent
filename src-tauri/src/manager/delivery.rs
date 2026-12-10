@@ -202,12 +202,19 @@ impl Manager {
         for (rel, path, size) in files {
             let file_name =
                 Path::new(rel).file_name().map_or_else(|| rel.clone(), |n| n.to_string_lossy().into_owned());
+            let started = std::time::Instant::now();
             let uploaded = host
                 .upload(&http, path, &file_name, files.len(), group.as_ref(), &mut |sent| {
                     self.update_delivery(key, |d| d.sent_bytes = done_before + sent);
                 })
                 .await
                 .with_context(|| format!("envoi de « {rel} »"))?;
+            tracing::info!(
+                "« {file_name} » envoyé sur {} : {} en {}",
+                host.name(),
+                format_bytes(*size),
+                crate::perf::rate(*size, started.elapsed())
+            );
             done_before += size;
             if let Some(created) = uploaded.group {
                 let group_name = if files.len() > 1 { format!("{name} (tous les fichiers)") } else { rel.clone() };
