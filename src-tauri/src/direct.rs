@@ -97,6 +97,15 @@ impl Network {
         .expect("client HTTP des sources web")
     }
 
+    /// Même sortie que [`Network::http`], mais redirections suivies seulement sur le même site :
+    /// pour les requêtes qui portent des en-têtes secrets choisis par l'utilisateur.
+    pub fn same_site_client(&self) -> reqwest::Client {
+        http_client_builder(self.local_ip, self.offline, self.proxy.as_deref(), self.resolver.clone())
+            .redirect(crate::hosts::same_site_redirects())
+            .build()
+            .expect("client HTTP")
+    }
+
     /// Client limité à Internet : mêmes protections que les sources web (adresses locales retirées
     /// après résolution, redirections contrôlées), pour les liens venus d'un tiers (flux RSS).
     pub fn public_client(&self) -> reqwest::Client {

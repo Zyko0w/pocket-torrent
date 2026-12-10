@@ -169,7 +169,7 @@ impl Manager {
         };
         let total: u64 = files.iter().map(|(_, _, size)| size).sum();
 
-        let http = self.http();
+        let http = host.client(&self.network());
         let mut links: Vec<Link> = Vec::new();
         // groupe de tous les fichiers (collection, dossier), créé par le service au premier
         // fichier s'il en fait : un seul lien pour le tout, en tête de liste

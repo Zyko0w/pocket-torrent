@@ -134,6 +134,24 @@ pub fn signed_url(url: &str) -> anyhow::Result<reqwest::Url> {
     Ok(parsed)
 }
 
+/// Redirections suivies seulement sur le même site (même schéma, même nom, même port).
+/// `reqwest` ne retire en changeant de site que les en-têtes standard (`Authorization`,
+/// `Cookie`) : une clé d'API d'hébergeur personnalisé (« X-Api-Key: … ») suivrait sinon une
+/// redirection vers un autre site, ou vers une adresse `http://` lisible par tous.
+pub fn same_site_redirects() -> reqwest::redirect::Policy {
+    const MAX_REDIRECTS: usize = 10;
+    reqwest::redirect::Policy::custom(|attempt| {
+        let site = |url: &reqwest::Url| {
+            (url.scheme().to_owned(), url.host_str().map(str::to_owned), url.port_or_known_default())
+        };
+        let Some(first) = attempt.previous().first() else { return attempt.stop() };
+        if attempt.previous().len() > MAX_REDIRECTS {
+            return attempt.error("trop de redirections");
+        }
+        if site(attempt.url()) == site(first) { attempt.follow() } else { attempt.stop() }
+    })
+}
+
 /// L'erreur ne contient jamais l'adresse (signée, donc secrète le temps de sa validité).
 pub async fn send(request: reqwest::RequestBuilder, service: &str) -> anyhow::Result<reqwest::Response> {
     request.send().await.map_err(|err| anyhow::Error::from(err.without_url()).context(format!("{service} injoignable")))

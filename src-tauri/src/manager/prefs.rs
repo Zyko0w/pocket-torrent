@@ -139,7 +139,8 @@ impl Manager {
 
     /// Bouton « Tester » : service joignable, compte reconnu (et quota restant pour storage.to).
     pub async fn test_upload_host(&self, host: UploadHost) -> anyhow::Result<String> {
-        Host::open(&host, &self.settings().storage_to, None)?.check(&self.http()).await
+        let host = Host::open(&host, &self.settings().storage_to, None)?;
+        host.check(&host.client(&self.network())).await
     }
 
     /// Poser la question du premier lancement : jamais posée, et Pocket Torrent n'ouvre pas

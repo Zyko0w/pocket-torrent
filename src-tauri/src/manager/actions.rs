@@ -215,7 +215,7 @@ impl Manager {
             // envoi sans compte chez un service qui ne permet pas de supprimer : rien à faire
             if let Some(delivery) = delivery.filter(|d| d.deletable && !d.links.is_empty()) {
                 let host = Host::open(&delivery.host, &self.settings().storage_to, None)?;
-                let http = self.http();
+                let http = host.client(&self.network());
                 // un groupe (collection, dossier) emporte ses fichiers : inutile de les supprimer un par un
                 let grouped = delivery.links.iter().any(|l| l.kind == hosts::GROUP);
                 for link in delivery.links.iter().filter(|l| !grouped || l.kind == hosts::GROUP) {

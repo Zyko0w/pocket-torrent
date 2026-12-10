@@ -23,6 +23,8 @@ use anyhow::Context;
 
 use crate::settings::{StorageToSettings, UploadHost};
 
+pub use http::same_site_redirects;
+
 use custom::Custom;
 use gofile::Gofile;
 use storage_to::StorageTo;
@@ -142,6 +144,15 @@ impl Host {
             Host::Gofile(_) => UploadHost::Gofile.label().to_owned(),
             Host::Vikingfile(_) => UploadHost::Vikingfile.label().to_owned(),
             Host::Custom(custom) => custom.name().to_owned(),
+        }
+    }
+
+    /// Client HTTP à utiliser avec ce service. Hébergeur personnalisé : ses en-têtes (clés d'API)
+    /// ne doivent jamais suivre une redirection vers un autre site.
+    pub fn client(&self, network: &crate::direct::Network) -> reqwest::Client {
+        match self {
+            Host::Custom(_) => network.same_site_client(),
+            _ => network.http.clone(),
         }
     }
 

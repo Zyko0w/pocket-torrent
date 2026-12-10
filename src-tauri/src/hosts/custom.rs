@@ -343,6 +343,72 @@ mod tests {
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
+    /// Autre site : note les clés d'API qu'il reçoit.
+    async fn other_site() -> (String, Arc<Mutex<Vec<Option<String>>>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let seen: Arc<Mutex<Vec<Option<String>>>> = Arc::default();
+        let record = seen.clone();
+        let app = Router::new()
+            .route(
+                "/cible",
+                axum::routing::any(move |headers: AxumHeaders| async move {
+                    record.lock().unwrap().push(headers.get("x-api-key").map(|h| h.to_str().unwrap().to_owned()));
+                    "https://files.example/vole"
+                }),
+            )
+            // redirection sur le même site
+            .route("/ici", axum::routing::get(|| async { axum::response::Redirect::to("/cible") }));
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        (base, seen)
+    }
+
+    /// Hébergeur qui renvoie ailleurs (`to`), pour le test et pour l'envoi.
+    async fn redirecting_site(to: String) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let redirect = move |_body: axum::body::Bytes| {
+            let to = to.clone();
+            async move { (axum::http::StatusCode::FOUND, [(axum::http::header::LOCATION, to)]) }
+        };
+        let app = Router::new()
+            .route("/envoi", axum::routing::any(redirect))
+            .layer(axum::extract::DefaultBodyLimit::disable());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        base
+    }
+
+    fn upload_client() -> reqwest::Client {
+        reqwest::Client::builder().redirect(super::super::http::same_site_redirects()).build().unwrap()
+    }
+
+    #[tokio::test]
+    async fn api_key_does_not_follow_a_redirect_to_another_site() {
+        let (other, seen) = other_site().await;
+        let base = redirecting_site(format!("{other}/cible")).await;
+        let host = Custom::for_tests(config(format!("{base}/envoi")), "X-Api-Key: secret123");
+        let client = upload_client();
+
+        // bouton « Tester » : la redirection n'est pas suivie, le service reste « joignable »
+        let checked = host.check(&client).await.unwrap();
+        assert!(checked.contains("HTTP 302"), "{checked}");
+        // envoi : refusé (pas de lien), sans rien transmettre à l'autre site
+        let (path, _) = sandbox_file(10);
+        assert!(host.upload(&client, &path, "a.mkv", 1, None, &mut |_| {}).await.is_err());
+        assert_eq!(*seen.lock().unwrap(), Vec::<Option<String>>::new(), "clé d'API transmise à un autre site");
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[tokio::test]
+    async fn redirect_on_the_same_site_is_still_followed() {
+        let (base, seen) = other_site().await;
+        // « /ici » renvoie vers « /cible » : même schéma, même nom, même port
+        let host = Custom::for_tests(config(format!("{base}/ici")), "X-Api-Key: secret123");
+        let checked = host.check(&upload_client()).await.unwrap();
+        assert!(checked.contains("HTTP 200"), "{checked}");
+        assert_eq!(*seen.lock().unwrap(), vec![Some("secret123".to_owned())]);
+    }
+
     #[test]
     fn links_are_read_safely() {
         assert_eq!(extract_link(" https://a.example/x \n", "", "").unwrap(), "https://a.example/x");
