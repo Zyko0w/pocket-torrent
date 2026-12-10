@@ -255,28 +255,79 @@ enum Attempt {
     Retry { error: anyhow::Error },
 }
 
+/// Une tentative : connexion (reprise du « .part » si possible), fichier préparé, réception,
+/// puis rangement sous le nom final.
 async fn fetch(client: &reqwest::Client, job: &Download, url: &str) -> Result<PathBuf, Attempt> {
     let progress = &job.progress;
     let existing_part = progress.file.lock().part_path.clone().filter(|p| p.exists());
-    let mut received = match &existing_part {
+    let on_disk = match &existing_part {
         Some(part) => std::fs::metadata(part).map(|m| m.len()).unwrap_or(0),
         None => 0,
     };
-
-    let mut request = client.get(url);
-    if received > 0 {
-        request = request.header(RANGE, format!("bytes={received}-"));
+    let (response, resume) = match connect(client, job, url, existing_part.as_deref(), on_disk).await? {
+        Connection::AlreadyComplete(part) => return finish(job, part, on_disk),
+        Connection::Stream { response, resume } => (response, resume),
+    };
+    let mut received = if resume { on_disk } else { 0 };
+    let length =
+        response.headers().get(CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
+    if progress.total.load(Ordering::Relaxed) == 0
+        && let Some(length) = length
+    {
+        progress.total.store(length.saturating_add(received), Ordering::Relaxed);
     }
-    let retry = |error: anyhow::Error| Attempt::Retry { error };
-    let mut response = request.send().await.map_err(|e| retry(anyhow::Error::from(e.without_url())))?;
+
+    let part = prepare_part(job, &response, existing_part)?;
+    progress.file.lock().started = true;
+    progress.received.store(received, Ordering::Relaxed);
+    let total = progress.total.load(Ordering::Relaxed);
+    if total > received {
+        (job.check_space)(job.part_dir.as_ref().unwrap_or(&job.dir), total - received)
+            .map_err(|msg| Attempt::Fatal(DownloadError::NoSpace(msg)))?;
+    }
+    let file = open_part(&part, resume).await?;
+    received = receive(job, response, file, received).await?;
+
+    let total = progress.total.load(Ordering::Relaxed);
+    if total > 0 && received < total {
+        return Err(retry(anyhow!("connexion coupée avant la fin")));
+    }
+    finish(job, part, received)
+}
+
+fn retry(error: anyhow::Error) -> Attempt {
+    Attempt::Retry { error }
+}
+
+/// Réponse du serveur à une tentative.
+enum Connection {
+    /// « .part » déjà complet (coupure juste avant le renommage) : rien à recevoir.
+    AlreadyComplete(PathBuf),
+    /// Octets à recevoir ; `resume` : suite du « .part » existant (sinon depuis le début).
+    Stream { response: reqwest::Response, resume: bool },
+}
+
+/// Envoie la requête (plage demandée s'il y a déjà `on_disk` octets) et vérifie la réponse.
+async fn connect(
+    client: &reqwest::Client,
+    job: &Download,
+    url: &str,
+    existing_part: Option<&Path>,
+    on_disk: u64,
+) -> Result<Connection, Attempt> {
+    let progress = &job.progress;
+    let mut request = client.get(url);
+    if on_disk > 0 {
+        request = request.header(RANGE, format!("bytes={on_disk}-"));
+    }
+    let response = request.send().await.map_err(|e| retry(anyhow::Error::from(e.without_url())))?;
     let status = response.status();
-    // « .part » déjà complet (coupure juste avant le renommage) : rien à recevoir
     if status == StatusCode::RANGE_NOT_SATISFIABLE
-        && received > 0
-        && received == progress.total.load(Ordering::Relaxed)
+        && on_disk > 0
+        && on_disk == progress.total.load(Ordering::Relaxed)
         && let Some(part) = existing_part
     {
-        return finish(job, part, received);
+        return Ok(Connection::AlreadyComplete(part.to_path_buf()));
     }
     if !status.is_success() {
         let error = anyhow!("le serveur a répondu HTTP {status}");
@@ -287,50 +338,43 @@ async fn fetch(client: &reqwest::Client, job: &Download, url: &str) -> Result<Pa
         });
     }
 
-    let resume = received > 0 && status == StatusCode::PARTIAL_CONTENT;
+    let resume = on_disk > 0 && status == StatusCode::PARTIAL_CONTENT;
     // reprise : le serveur doit renvoyer exactement la suite, sinon ces octets seraient collés
     // au mauvais endroit (fichier corrompu). Le « .part » est vidé et tout est repris du début.
-    if resume && range_start(&response) != Some(received) {
-        if let Some(part) = &existing_part {
+    if resume && range_start(&response) != Some(on_disk) {
+        if let Some(part) = existing_part {
             let _ = std::fs::OpenOptions::new().write(true).open(part).and_then(|f| f.set_len(0));
         }
         progress.received.store(0, Ordering::Relaxed);
         return Err(retry(anyhow!("le serveur n'a pas renvoyé la suite demandée : reprise depuis le début")));
     }
-    if !resume {
-        received = 0;
-    }
-    let length =
-        response.headers().get(CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
-    if progress.total.load(Ordering::Relaxed) == 0
-        && let Some(length) = length
-    {
-        progress.total.store(length.saturating_add(received), Ordering::Relaxed);
-    }
+    Ok(Connection::Stream { response, resume })
+}
 
-    let part = match existing_part {
-        Some(part) => part,
-        None => {
-            let name = progress.file.lock().name.clone().unwrap_or_else(|| safe_file_name(&file_name_from(&response)));
-            let part_dir = job.part_dir.as_ref().unwrap_or(&job.dir);
-            std::fs::create_dir_all(part_dir).map_err(|e| Attempt::Fatal(DownloadError::Failed(e.into())))?;
-            let target = unique_path(part_dir, &name);
-            let part = part_path(&target);
-            let mut file = progress.file.lock();
-            file.name = target.file_name().map(|n| n.to_string_lossy().into_owned());
-            file.part_path = Some(part.clone());
-            part
-        }
-    };
-    progress.file.lock().started = true;
-    progress.received.store(received, Ordering::Relaxed);
-
-    let total = progress.total.load(Ordering::Relaxed);
-    if total > received {
-        (job.check_space)(job.part_dir.as_ref().unwrap_or(&job.dir), total - received)
-            .map_err(|msg| Attempt::Fatal(DownloadError::NoSpace(msg)))?;
+/// « .part » à écrire : celui de la tentative précédente, sinon un nouveau, nommé d'après le
+/// serveur (sans écraser un fichier existant), dans le dossier « en cours » s'il y en a un.
+fn prepare_part(
+    job: &Download,
+    response: &reqwest::Response,
+    existing_part: Option<PathBuf>,
+) -> Result<PathBuf, Attempt> {
+    if let Some(part) = existing_part {
+        return Ok(part);
     }
+    let progress = &job.progress;
+    let name = progress.file.lock().name.clone().unwrap_or_else(|| safe_file_name(&file_name_from(response)));
+    let part_dir = job.part_dir.as_ref().unwrap_or(&job.dir);
+    std::fs::create_dir_all(part_dir).map_err(|e| Attempt::Fatal(DownloadError::Failed(e.into())))?;
+    let target = unique_path(part_dir, &name);
+    let part = part_path(&target);
+    let mut file = progress.file.lock();
+    file.name = target.file_name().map(|n| n.to_string_lossy().into_owned());
+    file.part_path = Some(part.clone());
+    Ok(part)
+}
 
+/// Ouvre le « .part » : à la suite pour une reprise, vidé sinon.
+async fn open_part(part: &Path, resume: bool) -> Result<tokio::fs::File, Attempt> {
     let mut options = tokio::fs::OpenOptions::new();
     options.create(true);
     if resume {
@@ -338,12 +382,22 @@ async fn fetch(client: &reqwest::Client, job: &Download, url: &str) -> Result<Pa
     } else {
         options.write(true).truncate(true)
     };
-    let mut file = options
-        .open(&part)
+    options
+        .open(part)
         .await
         .with_context(|| format!("impossible d'écrire {}", part.display()))
-        .map_err(|e| Attempt::Fatal(DownloadError::Failed(e)))?;
+        .map_err(|e| Attempt::Fatal(DownloadError::Failed(e)))
+}
 
+/// Reçoit la réponse dans `file`, à partir de `received` octets déjà présents : limites de
+/// vitesse respectées, place libre revérifiée en route. Renvoie le total reçu.
+async fn receive(
+    job: &Download,
+    mut response: reqwest::Response,
+    mut file: tokio::fs::File,
+    mut received: u64,
+) -> Result<u64, Attempt> {
+    let progress = &job.progress;
     let mut pace = Pace::new();
     let space_dir = job.part_dir.as_ref().unwrap_or(&job.dir);
     let mut since_space_check = 0u64;
@@ -381,13 +435,7 @@ async fn fetch(client: &reqwest::Client, job: &Download, url: &str) -> Result<Pa
         }
     }
     file.flush().await.map_err(|e| retry(e.into()))?;
-    drop(file);
-
-    let total = progress.total.load(Ordering::Relaxed);
-    if total > 0 && received < total {
-        return Err(retry(anyhow!("connexion coupée avant la fin")));
-    }
-    finish(job, part, received)
+    Ok(received)
 }
 
 /// Octets reçus entre deux vérifications de la place libre.
