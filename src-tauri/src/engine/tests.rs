@@ -116,7 +116,11 @@ mod sandbox_tests {
         assert!(incomplete.exists(), "le dossier « en cours » reste");
         let view = wait_finished(&engine, &hash).await;
         assert_eq!(view.output_folder, folder);
-        assert!(view.finished, "toutes les pièces retrouvées au nouvel emplacement ({:?}, {:?})", view.state, view.error);
+        assert!(
+            view.finished,
+            "toutes les pièces retrouvées au nouvel emplacement ({:?}, {:?})",
+            view.state, view.error
+        );
         engine.stop().await;
     }
 

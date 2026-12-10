@@ -253,9 +253,13 @@ mod tests {
                     },
                 ),
             )
+            // Le corps est lu avant de refuser : répondre sans le lire ferme la connexion avec des
+            // octets en attente, et Windows la coupe (erreur 10053) avant que la réponse soit lue.
             .route(
                 "/refus",
-                post(|| async { (axum::http::StatusCode::UNAUTHORIZED, Json(json!({ "error": "bad key" }))) }),
+                post(|_body: axum::body::Bytes| async {
+                    (axum::http::StatusCode::UNAUTHORIZED, Json(json!({ "error": "bad key" })))
+                }),
             )
             .layer(axum::extract::DefaultBodyLimit::disable())
             .with_state(state.clone());
