@@ -147,94 +147,22 @@ impl Manager {
     /// Ajoute les téléchargements d'une liste exportée. Les terminés ne sont repris que si
     /// `include_finished` : sans leurs fichiers sur ce PC, ils seraient téléchargés à nouveau.
     pub async fn import_list(self: &Arc<Self>, path: &Path, include_finished: bool) -> anyhow::Result<TransferReport> {
-        if std::fs::metadata(path).is_ok_and(|m| m.len() > MAX_IMPORT_BYTES) {
-            bail!("Fichier trop gros pour une liste Pocket Torrent.");
-        }
-        let text = std::fs::read(path).context("fichier illisible")?;
-        let file: ListFile =
-            serde_json::from_slice(&text).context("ce n'est pas une liste exportée par Pocket Torrent")?;
-        if file.format != FORMAT || file.version > VERSION {
-            bail!("Liste d'un format inconnu (exportée par une version plus récente ?).");
-        }
+        let file = read_list(path)?;
         let settings = self.settings();
         let mut report = TransferReport { added: 0, skipped: 0, errors: Vec::new() };
-        let fail = |report: &mut TransferReport, name: &str, err: anyhow::Error| {
-            let message = format!("{name} : {err:#}");
-            tracing::warn!("import : {message}");
-            report.errors.push(message);
-        };
-
         for torrent in file.torrents {
             let name = torrent.name.clone().unwrap_or_else(|| "Torrent".into());
-            if torrent.finished && !include_finished {
-                report.skipped += 1;
-                continue;
-            }
-            let (link, hash) = match (&torrent.torrent, &torrent.link) {
-                (Some(encoded), _) => {
-                    let bytes = match BASE64.decode(encoded) {
-                        Ok(bytes) => bytes,
-                        Err(err) => {
-                            fail(&mut report, &name, err.into());
-                            continue;
-                        }
-                    };
-                    let hash = librqbit::torrent_from_bytes(&bytes).ok().map(|t| t.info_hash.as_string());
-                    if hash.as_deref().is_some_and(|h| self.is_listed(h)) {
-                        report.skipped += 1;
-                        continue; // déjà là : inutile de réécrire le .torrent
-                    }
-                    let saved = match self.save_dropped_torrent(&name, &bytes) {
-                        Ok(path) => path.to_string_lossy().into_owned(),
-                        Err(err) => {
-                            fail(&mut report, &name, err);
-                            continue;
-                        }
-                    };
-                    (saved, hash)
-                }
-                (None, Some(link)) if importable_link(link) => (link.clone(), add::magnet_hash(link)),
-                (None, Some(_)) => {
-                    fail(&mut report, &name, anyhow!("lien refusé (magnet ou http(s) seulement)"));
-                    continue;
-                }
-                (None, None) => continue,
+            let outcome = if torrent.finished && !include_finished {
+                Outcome::Skipped
+            } else {
+                self.import_torrent(&torrent, &name, &settings).await
             };
-            if hash.as_deref().is_some_and(|h| self.is_listed(h)) {
-                report.skipped += 1;
-                continue;
-            }
-            let options = AddOptions {
-                category: local_category(&settings, torrent.category.as_ref()),
-                priority: torrent.priority,
-                only_files: torrent.only_files.clone(),
-                ..Default::default()
-            };
-            match self.add_link(&link, &options, &settings).await {
-                Ok(()) => report.added += 1,
-                Err(err) => fail(&mut report, &name, err),
-            }
+            report.record(&name, outcome);
         }
-
         for direct in file.directs {
-            if self.data.lock().directs.iter().any(|d| d.link == direct.link && d.common.finished_at.is_none()) {
-                report.skipped += 1;
-                continue;
-            }
-            let options = AddOptions {
-                category: local_category(&settings, direct.category.as_ref()),
-                priority: direct.priority,
-                ..Default::default()
-            };
             let name = direct.name.clone().unwrap_or_else(|| direct.link.clone());
-            if !importable_link(&direct.link) {
-                fail(&mut report, &name, anyhow!("lien refusé (http(s) seulement)"));
-                continue;
-            }
-            match self.add_link(&direct.link, &options, &settings).await {
-                Ok(()) => report.added += 1,
-                Err(err) => fail(&mut report, &name, err),
-            }
+            let outcome = self.import_direct(&direct, &settings).await;
+            report.record(&name, outcome);
         }
         self.save_now();
         tracing::info!(
@@ -244,6 +172,102 @@ impl Manager {
             report.errors.len()
         );
         Ok(report)
+    }
+
+    /// Un torrent de la liste : son .torrent embarqué (réécrit sur ce PC), sinon son lien.
+    async fn import_torrent(self: &Arc<Self>, torrent: &ExportedTorrent, name: &str, settings: &Settings) -> Outcome {
+        let (link, hash) = match (&torrent.torrent, &torrent.link) {
+            (Some(encoded), _) => {
+                let bytes = match BASE64.decode(encoded) {
+                    Ok(bytes) => bytes,
+                    Err(err) => return Outcome::Failed(err.into()),
+                };
+                let hash = librqbit::torrent_from_bytes(&bytes).ok().map(|t| t.info_hash.as_string());
+                if hash.as_deref().is_some_and(|h| self.is_listed(h)) {
+                    return Outcome::Skipped; // déjà là : inutile de réécrire le .torrent
+                }
+                match self.save_dropped_torrent(name, &bytes) {
+                    Ok(path) => (path.to_string_lossy().into_owned(), hash),
+                    Err(err) => return Outcome::Failed(err),
+                }
+            }
+            (None, Some(link)) if importable_link(link) => (link.clone(), add::magnet_hash(link)),
+            (None, Some(_)) => return Outcome::Failed(anyhow!("lien refusé (magnet ou http(s) seulement)")),
+            (None, None) => return Outcome::Ignored,
+        };
+        if hash.as_deref().is_some_and(|h| self.is_listed(h)) {
+            return Outcome::Skipped;
+        }
+        let options = AddOptions {
+            category: local_category(settings, torrent.category.as_ref()),
+            priority: torrent.priority,
+            only_files: torrent.only_files.clone(),
+            ..Default::default()
+        };
+        self.add_link(&link, &options, settings).await.into()
+    }
+
+    /// Un lien direct de la liste, s'il n'est pas déjà en cours ici.
+    async fn import_direct(self: &Arc<Self>, direct: &ExportedDirect, settings: &Settings) -> Outcome {
+        if self.data.lock().directs.iter().any(|d| d.link == direct.link && d.common.finished_at.is_none()) {
+            return Outcome::Skipped;
+        }
+        if !importable_link(&direct.link) {
+            return Outcome::Failed(anyhow!("lien refusé (http(s) seulement)"));
+        }
+        let options = AddOptions {
+            category: local_category(settings, direct.category.as_ref()),
+            priority: direct.priority,
+            ..Default::default()
+        };
+        self.add_link(&direct.link, &options, settings).await.into()
+    }
+}
+
+/// Liste lue et vérifiée : taille raisonnable, format et version connus.
+fn read_list(path: &Path) -> anyhow::Result<ListFile> {
+    if std::fs::metadata(path).is_ok_and(|m| m.len() > MAX_IMPORT_BYTES) {
+        bail!("Fichier trop gros pour une liste Pocket Torrent.");
+    }
+    let text = std::fs::read(path).context("fichier illisible")?;
+    let file: ListFile = serde_json::from_slice(&text).context("ce n'est pas une liste exportée par Pocket Torrent")?;
+    if file.format != FORMAT || file.version > VERSION {
+        bail!("Liste d'un format inconnu (exportée par une version plus récente ?).");
+    }
+    Ok(file)
+}
+
+/// Résultat de l'import d'un élément de la liste.
+enum Outcome {
+    Added,
+    /// Déjà dans la liste, ou terminé quand on ne reprend pas les terminés.
+    Skipped,
+    /// Ni .torrent ni lien : rien à faire, sans le compter.
+    Ignored,
+    Failed(anyhow::Error),
+}
+
+impl From<anyhow::Result<()>> for Outcome {
+    fn from(result: anyhow::Result<()>) -> Self {
+        match result {
+            Ok(()) => Outcome::Added,
+            Err(err) => Outcome::Failed(err),
+        }
+    }
+}
+
+impl TransferReport {
+    fn record(&mut self, name: &str, outcome: Outcome) {
+        match outcome {
+            Outcome::Added => self.added += 1,
+            Outcome::Skipped => self.skipped += 1,
+            Outcome::Ignored => {}
+            Outcome::Failed(err) => {
+                let message = format!("{name} : {err:#}");
+                tracing::warn!("import : {message}");
+                self.errors.push(message);
+            }
+        }
     }
 }
 
