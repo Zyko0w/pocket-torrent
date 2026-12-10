@@ -336,17 +336,24 @@ input[type='radio']:checked::after { content: ''; position: absolute; inset: 3.5
 
 /* barre de progression maison : piste segmentée, aplat de couleur, rayures qui défilent pendant un transfert */
 /* 20 segments séparés par de vrais vides (masque), quel que soit le fond de la ligne */
-.pbar { position: relative; height: 6px; margin-top: 10px; border-radius: 999px; background: var(--surface-3); overflow: hidden; -webkit-mask: repeating-linear-gradient(90deg, #000 0 calc(5% - 2px), transparent calc(5% - 2px) 5%); mask: repeating-linear-gradient(90deg, #000 0 calc(5% - 2px), transparent calc(5% - 2px) 5%); }
-.pbar-fill { position: relative; height: 100%; min-width: 6px; border-radius: inherit; background: var(--text-dim); transition: width 700ms var(--ease), background 300ms var(--ease); }
+.pbar { position: relative; contain: layout paint; height: 6px; margin-top: 10px; border-radius: 999px; background: var(--surface-3); overflow: hidden; -webkit-mask: repeating-linear-gradient(90deg, #000 0 calc(5% - 2px), transparent calc(5% - 2px) 5%); mask: repeating-linear-gradient(90deg, #000 0 calc(5% - 2px), transparent calc(5% - 2px) 5%); }
+/* remplissage pleine largeur décalé vers la gauche (--p = avancement) : la progression glisse par
+   transform, sans recalcul de mise en page ni repeint ; animer width, mis à jour chaque seconde,
+   occupait le thread de l'interface ~25 % du temps avec 20 téléchargements actifs */
+.pbar-fill { position: relative; width: 100%; height: 100%; border-radius: inherit; background: var(--text-dim); transform: translateX(max(calc(var(--p, 0%) - 100%), calc(6px - 100%))); transition: transform 700ms var(--ease), background 300ms var(--ease); }
 .pbar.active .pbar-fill { background: var(--accent); }
-.pbar.active .pbar-fill::before, .pbar.upload .pbar-fill::before { content: ''; position: absolute; inset: 0; border-radius: inherit; background: repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.14) 0 6px, transparent 6px 12px); background-size: 17px 17px; animation: stripes 700ms linear infinite; }
+/* rayures : calque élargi d'une période (17 px) et déplacé par transform, que la carte graphique
+   anime seule ; animer background-position redessinait chaque barre à chaque image */
+.pbar.active .pbar-fill, .pbar.upload .pbar-fill { overflow: hidden; }
+.pbar.active .pbar-fill::before, .pbar.upload .pbar-fill::before { content: ''; position: absolute; inset: 0 0 0 -17px; background: repeating-linear-gradient(-45deg, rgba(255, 255, 255, 0.14) 0 6px, transparent 6px 12px); background-size: 17px 17px; will-change: transform; animation: stripes 700ms linear infinite; }
 .pbar.upload .pbar-fill { background: var(--info); }
 .pbar.paused .pbar-fill { background: repeating-linear-gradient(-45deg, var(--text-dim) 0 5px, var(--border-strong) 5px 10px); }
 .pbar.queued .pbar-fill { background: var(--border-strong); }
 .pbar.checking .pbar-fill { background: var(--info); }
-.pbar.indeterminate .pbar-fill { position: absolute; width: 35%; animation: indeterminate 1.3s var(--ease) infinite; background: var(--accent); }
-@keyframes stripes { from { background-position: 0 0; } to { background-position: 17px 0; } }
-@keyframes indeterminate { from { left: -35%; } to { left: 100%; } }
+.pbar.indeterminate .pbar-fill { position: absolute; left: 0; width: 35%; will-change: transform; animation: indeterminate 1.3s var(--ease) infinite; background: var(--accent); }
+@keyframes stripes { from { transform: translateX(0); } to { transform: translateX(17px); } }
+/* 35 % de la piste : de -100 % à 100/35 ≈ 286 % de sa propre largeur pour la traverser */
+@keyframes indeterminate { from { transform: translateX(-100%); } to { transform: translateX(286%); } }
 
 /* détails d'un téléchargement : onglets soulignés + contenu */
 .job-details { margin: 0 12px 14px 58px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); animation: pop 220ms var(--ease) backwards; }

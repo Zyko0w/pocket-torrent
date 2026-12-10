@@ -294,7 +294,8 @@ pub struct Manager {
     /// Redirection de port obtenue du VPN (voir forwarding.rs).
     forwarding: Mutex<forwarding::Forwarding>,
     game: Mutex<GameState>,
-    processes: Mutex<ProcessWatcher>,
+    /// Partagé avec le thread bloquant qui énumère les programmes (voir game.rs).
+    processes: Arc<Mutex<ProcessWatcher>>,
     /// Reconstruit quand le VPN change (adresse source, ou blocage s'il est coupé).
     network: RwLock<direct::Network>,
     launch_links: Mutex<Vec<String>>,
@@ -430,7 +431,7 @@ impl Manager {
             bandwidth: Mutex::new(Default::default()),
             forwarding: Mutex::new(Default::default()),
             game: Mutex::new(GameState::default()),
-            processes: Mutex::new(ProcessWatcher::new()),
+            processes: Arc::new(Mutex::new(ProcessWatcher::new())),
             network: RwLock::new(network),
             launch_links: Mutex::new(Vec::new()),
             traffic: Mutex::new(Default::default()),

@@ -7,6 +7,9 @@ impl Manager {
         let manager = self.clone();
         tauri::async_runtime::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_secs(1));
+            // tour lent (bascule VPN, redémarrage du moteur) : on reprend au rythme normal au lieu
+            // d'enchaîner d'un coup tous les tours manqués
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             let mut round: u64 = 0;
             loop {
                 interval.tick().await;

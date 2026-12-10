@@ -1,6 +1,8 @@
 // Barre de progression de Pocket Torrent : piste segmentée, aplat de couleur et rayures qui
 // défilent pendant un transfert. L'état change la couleur et l'animation.
 
+import type { CSSProperties } from 'react'
+
 export type ProgressTone = 'active' | 'paused' | 'queued' | 'upload' | 'checking'
 
 interface ProgressBarProps {
@@ -23,7 +25,7 @@ export function ProgressBar ({ value, tone, indeterminate = false, label = 'Prog
       aria-valuemax={100}
       aria-valuenow={indeterminate ? undefined : Math.floor(pct)}
     >
-      <div className='pbar-fill' style={indeterminate ? undefined : { width: `${pct}%` }}>
+      <div className='pbar-fill' style={indeterminate ? undefined : { '--p': `${pct}%` } as CSSProperties}>
         <span className='pbar-tip' aria-hidden='true' />
       </div>
     </div>

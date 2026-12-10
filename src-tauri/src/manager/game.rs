@@ -40,7 +40,11 @@ impl Manager {
             GameModeSwitch::Off => (false, None),
             GameModeSwitch::Auto if gm.processes.is_empty() => (false, None),
             GameModeSwitch::Auto => {
-                let running = self.processes.lock().running();
+                // énumérer tous les programmes de Windows est un appel système bloquant : hors des
+                // threads du runtime, qui servent aussi l'interface et le moteur
+                let processes = self.processes.clone();
+                let running =
+                    tauri::async_runtime::spawn_blocking(move || processes.lock().running()).await.unwrap_or_default();
                 let found = gm.processes.iter().find(|p| running.contains(&system::normalize_exe(p))).cloned();
                 (found.is_some(), found)
             }
