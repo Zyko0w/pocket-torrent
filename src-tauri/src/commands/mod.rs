@@ -1,7 +1,7 @@
 //! Commandes appelées par l'interface React, un fichier par sujet. Chacune est une fine
 //! enveloppe autour du `Manager` : la logique est dans `manager/`. Nouvelle commande : la
 //! fonction dans le fichier du sujet, son nom dans `generate_handler!` (lib.rs) et son appel
-//! dans `src/api.ts`.
+//! dans `src/api/index.ts`.
 
 use std::path::PathBuf;
 

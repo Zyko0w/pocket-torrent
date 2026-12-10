@@ -23,7 +23,7 @@ Relancer : `cargo test --lib` (src-tauri), `npm test`, `cargo audit` (src-tauri)
 | Frontière | Données non fiables | Défense vérifiée |
 | --- | --- | --- |
 | Hébergeurs de fichiers → app | Réponses, liens, codes HTTP, redirections | Lien HTTPS seulement (`hosts/http.rs:120`), copié jamais ouvert ; réponse bornée à 1 Mio ; redirections limitées au même site (n° 1) |
-| Interface → cœur Rust (IPC, 61 commandes) | Chemins, liens, réglages | Réglages validés (`settings.rs:463`, `:636`) ; exports en .json/.log/.txt ; suppressions confinées (voir plus bas) |
+| Interface → cœur Rust (IPC, 61 commandes) | Chemins, liens, réglages | Réglages validés (`settings/mod.rs:205`, hébergeurs : `settings/upload.rs:110`) ; exports en .json/.log/.txt ; suppressions confinées (voir plus bas) |
 | Utilisateur → réglages | Adresse et en-têtes d'un hébergeur personnalisé | HTTPS obligatoire, sans caractère de contrôle ni guillemet, longueurs bornées ; en-têtes analysés avant d'être rangés |
 | Torrents, pairs, DHT, trackers, flux RSS | Tout | Audits du 24/09 et du 25/09, `pentest/run.ps1` |
 
@@ -54,13 +54,13 @@ Relancer : `cargo test --lib` (src-tauri), `npm test`, `cargo audit` (src-tauri)
   maps en production.
 - **Secrets** : clés et jetons dans le Gestionnaire d'identification de Windows ; l'interface ne
   reçoit que « enregistré : oui ou non » (`prefs.rs:6`). En-têtes marqués sensibles et analysés
-  avant d'être rangés (`prefs.rs:33`), effacés avec leur hébergeur ; erreurs réseau sans l'adresse
+  avant d'être rangés (`prefs.rs:35`), effacés avec leur hébergeur ; erreurs réseau sans l'adresse
   (signée) de l'envoi.
 - **Envoi en ligne** : le client réseau de l'app est relié au VPN ; VPN coupé, rien ne sort. Le
   zip est écrit hors du runtime, l'espace disque vérifié avant, et il est effacé dans tous les cas.
 - **Suppressions** (`security-and-hardening` : opérations destructives sur des chemins venant de
-  données) : `safe_remove` (`delivery.rs:282`) n'efface que sous un dossier de téléchargement,
-  jamais le dossier lui-même, et refuse `..`. `remove_torrent_file` (`actions.rs:371`) n'efface
+  données) : `safe_remove` (`delivery.rs:299`) n'efface que sous un dossier de téléchargement,
+  jamais le dossier lui-même, et refuse `..`. `remove_torrent_file` (`actions.rs:384`) n'efface
   qu'un `.torrent`, jamais un flux NTFS caché. Un lien symbolique est effacé seul : Rust ne suit
   pas les liens en effaçant.
 - **Permissions Tauri** : `core:default`, ouvrir et enregistrer un fichier, mise à jour,

@@ -473,7 +473,7 @@ mod write_tests {
 mod scan_tests {
     use super::Scan;
 
-    /// Forme lue par l'interface (`src/api.ts`, type `Scan`).
+    /// Forme lue par l'interface (`src/api/types.ts`, type `Scan`).
     #[test]
     fn scan_results_have_the_shape_the_interface_reads() {
         let json = |scan: &Scan| serde_json::to_string(scan).unwrap();

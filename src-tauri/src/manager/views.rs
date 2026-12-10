@@ -1,6 +1,6 @@
 //! Ce que l'interface reçoit (liste, réglages) et envoie (options d'ajout, réglages modifiés) :
 //! le contrat entre le cœur et React, sérialisé en camelCase. Changer un champ ici, c'est le
-//! changer aussi dans `src/api.ts`.
+//! changer aussi dans `src/api/types.ts`.
 
 use super::*;
 
