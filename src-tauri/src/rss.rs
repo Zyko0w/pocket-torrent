@@ -30,6 +30,59 @@ struct Draft {
 }
 
 impl Draft {
+    /// Balise ouverte dans un élément du flux. Les valeurs portées par des attributs (lien Atom,
+    /// pièce jointe, magnet Torznab) sont prises tout de suite ; renvoie le champ dont il faut lire
+    /// le texte jusqu'à la fermeture de la balise, s'il y en a un.
+    fn open(&mut self, name: &str, e: &quick_xml::events::BytesStart) -> Option<&'static str> {
+        let attr = |key: &str| {
+            e.attributes()
+                .flatten()
+                .find(|a| a.key.local_name().as_ref() == key)
+                .and_then(|a| a.normalized_value(quick_xml::XmlVersion::Implicit1_0).ok())
+                .map(|v| v.into_owned())
+        };
+        match name {
+            "title" => return Some("title"),
+            "guid" | "id" => return Some("guid"),
+            "link" => {
+                // Atom : <link href="…"/> ; RSS : <link>…</link>
+                let Some(href) = attr("href") else { return Some("link") };
+                let rel_ok = attr("rel").is_none_or(|r| r == "alternate" || r == "enclosure");
+                let torrent = attr("type").is_some_and(|t| t == "application/x-bittorrent");
+                if torrent || (rel_ok && self.link.is_empty()) {
+                    self.link = href;
+                }
+            }
+            "enclosure" => {
+                let torrent = attr("type").is_none_or(|t| t == "application/x-bittorrent");
+                if let (true, Some(url)) = (torrent, attr("url")) {
+                    self.enclosure = url;
+                }
+            }
+            // Torznab (Jackett, Prowlarr) : <torznab:attr name="magneturl" value="magnet:…"/>
+            "attr" if attr("name").as_deref() == Some("magneturl") => {
+                if let Some(value) = attr("value") {
+                    self.magnet = value;
+                }
+            }
+            // certains flux publics : <torrent:magnetURI>magnet:…</torrent:magnetURI>
+            "magnetURI" => return Some("magnet"),
+            _ => {}
+        }
+        None
+    }
+
+    /// Texte lu pour le champ `field` (voir `open`).
+    fn set(&mut self, field: &str, value: String) {
+        match field {
+            "title" => self.title = value,
+            "guid" => self.guid = value,
+            "link" => self.link = value,
+            "magnet" => self.magnet = value,
+            _ => {}
+        }
+    }
+
     /// Lien à télécharger : magnet d'abord, puis pièce jointe .torrent, puis lien de l'élément s'il
     /// désigne un magnet ou un .torrent (souvent, c'est la page web du torrent : jamais téléchargée).
     fn finish(self) -> Option<FeedItem> {
@@ -73,51 +126,13 @@ pub fn parse_feed(xml: &str) -> anyhow::Result<Vec<FeedItem>> {
             Event::Start(e) | Event::Empty(e) => {
                 let local = e.local_name();
                 let name = local.as_ref();
-                match name {
-                    "item" | "entry" => draft = Some(Draft::default()),
-                    _ if draft.is_some() => {
-                        let d = draft.as_mut().unwrap();
-                        let attr = |key: &str| {
-                            e.attributes()
-                                .flatten()
-                                .find(|a| a.key.local_name().as_ref() == key)
-                                .and_then(|a| a.normalized_value(quick_xml::XmlVersion::Implicit1_0).ok())
-                                .map(|v| v.into_owned())
-                        };
-                        match name {
-                            "title" => field = Some("title"),
-                            "guid" | "id" => field = Some("guid"),
-                            "link" => {
-                                // Atom : <link href="…"/> ; RSS : <link>…</link>
-                                if let Some(href) = attr("href") {
-                                    let rel_ok = attr("rel").is_none_or(|r| r == "alternate" || r == "enclosure");
-                                    let torrent = attr("type").is_some_and(|t| t == "application/x-bittorrent");
-                                    if torrent || (rel_ok && d.link.is_empty()) {
-                                        d.link = href;
-                                    }
-                                } else {
-                                    field = Some("link");
-                                }
-                            }
-                            "enclosure" => {
-                                let torrent = attr("type").is_none_or(|t| t == "application/x-bittorrent");
-                                if let (true, Some(url)) = (torrent, attr("url")) {
-                                    d.enclosure = url;
-                                }
-                            }
-                            // Torznab (Jackett, Prowlarr) : <torznab:attr name="magneturl" value="magnet:…"/>
-                            "attr" if attr("name").as_deref() == Some("magneturl") => {
-                                if let Some(value) = attr("value") {
-                                    d.magnet = value;
-                                }
-                            }
-                            // certains flux publics : <torrent:magnetURI>magnet:…</torrent:magnetURI>
-                            "magnetURI" => field = Some("magnet"),
-                            _ => {}
-                        }
-                        text.clear();
+                if matches!(name, "item" | "entry") {
+                    draft = Some(Draft::default());
+                } else if let Some(d) = draft.as_mut() {
+                    if let Some(f) = d.open(name, &e) {
+                        field = Some(f);
                     }
-                    _ => {}
+                    text.clear();
                 }
             }
             Event::Text(e) => {
@@ -147,14 +162,7 @@ pub fn parse_feed(xml: &str) -> anyhow::Result<Vec<FeedItem>> {
                         }
                     }
                 } else if let (Some(f), Some(d)) = (field, draft.as_mut()) {
-                    let value = std::mem::take(&mut text);
-                    match f {
-                        "title" => d.title = value,
-                        "guid" => d.guid = value,
-                        "link" => d.link = value,
-                        "magnet" => d.magnet = value,
-                        _ => {}
-                    }
+                    d.set(f, std::mem::take(&mut text));
                     field = None;
                 }
             }
