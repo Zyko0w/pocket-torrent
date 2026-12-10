@@ -17,12 +17,13 @@ export default defineConfig({
   envPrefix: ['VITE_', 'TAURI_ENV_*'],
   build: {
     target: 'chrome120',
-    minify: 'esbuild',
+    // minification par Oxc, intégré à Vite 8 (esbuild n'est plus fourni)
+    minify: 'oxc',
     sourcemap: false,
-    rollupOptions: {
+    rolldownOptions: {
       output: {
         // bibliothèques (React, icônes…) à part : aucun fichier au-dessus du seuil d'avertissement de Vite
-        manualChunks: (id) => (id.includes('node_modules') ? 'vendor' : undefined)
+        codeSplitting: { groups: [{ name: 'vendor', test: /node_modules/ }] }
       }
     }
   },
