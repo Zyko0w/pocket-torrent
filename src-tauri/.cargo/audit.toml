@@ -1,0 +1,16 @@
+# Avis RustSec acceptés en connaissance de cause (lu par `cargo audit`, aussi dans la CI).
+# Chaque entrée : pourquoi la faille ne s'applique pas, et quand la revoir.
+# À réexaminer le 2027-03-10, ou dès que tauri-plugin-updater accepte zip >= 9.0.5.
+[advisories]
+ignore = [
+    # zip 4.x, imposé par tauri-plugin-updater. Les 6 avis portent sur l'OUVERTURE d'archives
+    # (extraction, liens symboliques, droits Unix, AES, lecture en flux). Pocket Torrent ne fait
+    # qu'en écrire (archive.rs) ; le module de mise à jour n'ouvre que des fichiers dont la
+    # signature minisign a été vérifiée avant.
+    "RUSTSEC-2026-0367", # droits SUID/SGID conservés à l'extraction (Unix)
+    "RUSTSEC-2026-0368", # liens symboliques extraits hors du dossier de destination
+    "RUSTSEC-2026-0369", # droits Unix appliqués à travers des liens symboliques
+    "RUSTSEC-2026-0429", # arrêt du processus sur un lien symbolique de grande taille déclarée
+    "RUSTSEC-2026-0545", # entrées AES rendues sans vérifier leur code d'authentification
+    "RUSTSEC-2026-0548", # lecture en flux : noms d'en-tête local différents du répertoire central
+]
