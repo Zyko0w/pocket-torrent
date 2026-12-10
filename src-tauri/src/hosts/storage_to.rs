@@ -19,7 +19,7 @@ use serde::Deserialize;
 use serde_json::json;
 use tokio::io::AsyncReadExt;
 
-use super::{Hosted, Uploaded};
+use super::{Hosted, Uploaded, http};
 use crate::secrets::{self, Secret};
 use crate::settings::{MAX_DOWNLOADS, StorageToSettings};
 
@@ -334,7 +334,7 @@ impl StorageTo {
             bail!("identifiant storage.to invalide");
         }
         let request = self.owned(self.request(client, reqwest::Method::DELETE, &format!("/{kind}/{id}")), owner_token);
-        let response = send(request, "storage.to injoignable").await?;
+        let response = http::send(request, "storage.to").await?;
         if response.status() == reqwest::StatusCode::NOT_FOUND {
             return Ok(()); // expiré ou déjà supprimé
         }
@@ -394,14 +394,9 @@ pub fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_alphanumeric())
 }
 
-/// Adresse d'envoi signée fournie par storage.to : HTTPS obligatoire.
+/// Adresse d'envoi signée fournie par storage.to : HTTPS obligatoire (voir `http::signed_url`).
 fn signed_url(url: Option<&str>) -> anyhow::Result<reqwest::Url> {
-    let url = url.context("réponse de storage.to sans adresse d'envoi")?;
-    let parsed = reqwest::Url::parse(url).context("adresse d'envoi invalide")?;
-    if parsed.scheme() != "https" && !cfg!(test) {
-        bail!("adresse d'envoi non sécurisée refusée");
-    }
-    Ok(parsed)
+    http::signed_url(url.context("réponse de storage.to sans adresse d'envoi")?)
 }
 
 fn content_type(file_name: &str) -> &'static str {
@@ -420,11 +415,6 @@ fn content_type(file_name: &str) -> &'static str {
         "zip" => "application/zip",
         _ => "application/octet-stream",
     }
-}
-
-/// L'erreur d'envoi ne contient jamais l'adresse (signée, donc secrète le temps de sa validité).
-async fn send(request: reqwest::RequestBuilder, context: &str) -> anyhow::Result<reqwest::Response> {
-    request.send().await.map_err(|err| anyhow::Error::from(err.without_url()).context(context.to_owned()))
 }
 
 async fn check_status(response: reqwest::Response, step: &str) -> anyhow::Result<reqwest::Response> {
@@ -450,7 +440,7 @@ async fn check_status(response: reqwest::Response, step: &str) -> anyhow::Result
 /// Un refus peut arriver avec un statut 200 (`{"success": false, "error": "…"}`) : sa raison est
 /// montrée telle quelle. Le corps lui-même n'apparaît jamais (il peut contenir une adresse signée).
 async fn api_json<T: serde::de::DeserializeOwned>(request: reqwest::RequestBuilder, step: &str) -> anyhow::Result<T> {
-    let response = check_status(send(request, "storage.to injoignable").await?, step).await?;
+    let response = check_status(http::send(request, "storage.to").await?, step).await?;
     let body = response.bytes().await.map_err(|err| anyhow::Error::from(err.without_url()))?;
     let value: serde_json::Value =
         serde_json::from_slice(&body).with_context(|| format!("réponse de storage.to illisible ({step})"))?;
@@ -469,7 +459,7 @@ async fn put_with_retry(
     let mut attempt = 0;
     loop {
         attempt += 1;
-        let result = match send(client.put(url.clone()).body(body.clone()), "storage.to injoignable").await {
+        let result = match http::send(client.put(url.clone()).body(body.clone()), "storage.to").await {
             Ok(response) => check_status(response, "envoi des données").await,
             Err(err) => Err(err),
         };
