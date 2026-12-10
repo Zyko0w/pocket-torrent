@@ -281,6 +281,7 @@ impl Engine {
         to_base: &Path,
         paused: bool,
     ) -> anyhow::Result<PathBuf> {
+        self.wait_until_checked(hash).await?;
         let torrent = self.handle(hash)?;
         let bytes = torrent.with_metadata(|meta| meta.torrent_bytes.clone())?;
         let rels: Vec<PathBuf> = torrent.with_metadata(|meta| {
@@ -327,6 +328,22 @@ impl Engine {
             .await
             .context("impossible de reprendre le torrent après le déplacement")?;
         moved.map(|()| new)
+    }
+
+    /// Attend la fin de la vérification initiale du torrent (une minute au plus). Retiré du moteur
+    /// pendant cette vérification, le torrent la laisserait tourner sur un fil qu'on ne peut pas
+    /// arrêter, en parallèle de celle de sa nouvelle instance, sur les mêmes fichiers et le même
+    /// état mémorisé : sous forte charge, la nouvelle instance s'est déjà retrouvée « en pause,
+    /// incomplète » sans erreur, fichiers pourtant intacts. Rien n'est touché si elle dure trop.
+    async fn wait_until_checked(&self, hash: &str) -> anyhow::Result<()> {
+        let started = std::time::Instant::now();
+        while self.torrents().iter().any(|t| t.info_hash == hash && t.state == EngineState::Initializing) {
+            if started.elapsed() > std::time::Duration::from_secs(60) {
+                bail!("vérification des fichiers encore en cours : réessaie quand elle sera finie");
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        Ok(())
     }
 
     pub async fn set_files(&self, hash: &str, files: Vec<usize>) -> anyhow::Result<()> {

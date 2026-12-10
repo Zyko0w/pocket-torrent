@@ -75,14 +75,43 @@ mod sandbox_tests {
         engine.stop().await;
     }
 
-    /// Torrent à plusieurs fichiers, complet, dans `dir` ; renvoie son empreinte.
+    /// Torrent à plusieurs fichiers, complet, dans `dir` ; renvoie son empreinte une fois sa
+    /// vérification initiale finie, comme un vrai téléchargement terminé (seul cas où l'appli le
+    /// déplace).
     async fn finished_pack(engine: &Engine, dir: &Path) -> String {
         let pack = dir.join("Série S01");
         std::fs::create_dir_all(pack.join("Sous-titres")).unwrap();
         std::fs::write(pack.join("e01.mkv"), vec![1u8; 300_000]).unwrap();
         std::fs::write(pack.join("Sous-titres").join("e01.srt"), vec![2u8; 5_000]).unwrap();
         let (_, handle) = engine.session().create_and_serve_torrent(&pack, Default::default()).await.unwrap();
-        handle.info_hash().as_string()
+        let hash = handle.info_hash().as_string();
+        assert!(wait_finished(engine, &hash).await.finished, "torrent créé complet");
+        hash
+    }
+
+    /// Déplacement demandé pendant la vérification initiale (« Reprendre » juste après un
+    /// redémarrage) : il attend qu'elle finisse, et le torrent reste complet.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn move_waits_for_the_initial_check() {
+        let sandbox = Sandbox::new();
+        let engine = sandbox.engine().await;
+        let incomplete = sandbox.root.join("en cours");
+        let finale = sandbox.root.join("Séries");
+        let pack = incomplete.join("Série S01");
+        std::fs::create_dir_all(&pack).unwrap();
+        // assez gros pour que la vérification soit encore en cours au moment du déplacement
+        std::fs::write(pack.join("e01.mkv"), vec![3u8; 32 << 20]).unwrap();
+        let (_, handle) = engine.session().create_and_serve_torrent(&pack, Default::default()).await.unwrap();
+        let hash = handle.info_hash().as_string();
+        drop(handle);
+        let checking = engine.torrents().iter().any(|t| t.info_hash == hash && t.state == EngineState::Initializing);
+
+        let folder = engine.relocate(&hash, &incomplete, &finale, true).await.unwrap();
+        assert_eq!(folder, finale.join("Série S01"));
+        let view = wait_finished(&engine, &hash).await;
+        assert!(view.finished, "complet au nouvel emplacement ({:?}, {:?})", view.state, view.error);
+        assert!(checking, "le test n'a pas pris la vérification en cours : fichier à agrandir");
+        engine.stop().await;
     }
 
     async fn wait_finished(engine: &Engine, hash: &str) -> TorrentView {
