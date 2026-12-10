@@ -1,0 +1,115 @@
+/* Couleurs, typographie et thèmes clair / sombre (variables partagées par tous les fichiers). */
+
+/* Pocket Torrent — système visuel
+   Design plat : aplats de couleur, filets fins, accent violet, ni halo ni dégradé. Étiquettes et chiffres en
+   JetBrains Mono, grands titres en Archivo Black, texte en Inter. Disposition inspirée de
+   loadix.fun ; animations courtes et discrètes (coupées si Windows demande moins d'animations). */
+:root {
+  color-scheme: dark;
+  --bg: #050507;
+  --surface: #0c0c10;
+  /* séries du graphique de débit (validées : contraste et daltonisme, fond sombre) */
+  --series-down: #3987e5;
+  --series-up: #d95926;
+  --surface-2: #15151b;
+  --surface-3: #1e1e26;
+  --input: #09090d;
+  --line: #19191f;
+  --border: #25252d;
+  --border-strong: #34343e;
+  --text: #f4f4f7;
+  --text-muted: #9b9baa;
+  --text-dim: #6a6a78;
+  --accent: #8b5cf6;
+  --accent-hover: #7c3aed;
+  --accent-text: #b69cff;
+  --accent-2: #d946ef;
+  --accent-soft: rgba(139, 92, 246, 0.13);
+  --accent-line: rgba(139, 92, 246, 0.45);
+  --primary-bg: #8b5cf6;
+  --primary-fg: #fff;
+  --success: #3ddc97;
+  --warning: #f5b83d;
+  --danger: #f87171;
+  --danger-bg: #e5484d;
+  --danger-soft: rgba(248, 113, 113, 0.12);
+  --info: #7cc4f5;
+  --radius-sm: 5px;
+  --radius: 7px;
+  --radius-lg: 11px;
+  --font: 'Inter Variable', system-ui, 'Segoe UI', sans-serif;
+  --mono: 'JetBrains Mono Variable', 'Cascadia Code', Consolas, monospace;
+  --display: 'Archivo Black', 'Inter Variable', system-ui, sans-serif;
+  --ease: cubic-bezier(0.23, 1, 0.32, 1);
+  --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --duration: 160ms;
+  --sidebar: 240px;
+}
+
+/* Thème clair : suit le réglage clair/sombre de Windows (§7.7 du plan d'upgrade). */
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+    --bg: #fff;
+    --surface: #fafafc;
+    --series-down: #2a78d6;
+    --series-up: #eb6834;
+    --surface-2: #f1f1f5;
+    --surface-3: #e7e7ee;
+    --input: #fff;
+    --line: #ededf2;
+    --border: #e1e1e8;
+    --border-strong: #cfcfd8;
+    --text: #111118;
+    --text-muted: #5b5b6a;
+    --text-dim: #8a8a98;
+    /* teintes foncées : au moins 4,5:1 (WCAG AA) sur le fond clair */
+    --accent: #7c3aed;
+    --accent-hover: #6d28d9;
+    --accent-text: #6d28d9;
+    --accent-2: #c026d3;
+    --accent-soft: rgba(124, 58, 237, 0.09);
+    --accent-line: rgba(124, 58, 237, 0.4);
+    --primary-bg: #7c3aed;
+    --success: #13703a;
+    --warning: #8a5300;
+    --danger: #b91c1c;
+    --danger-bg: #dc2626;
+    --danger-soft: rgba(220, 38, 38, 0.08);
+    --info: #0a5d91;
+  }
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body, #root { height: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 400 14px/1.55 var(--font); -webkit-font-smoothing: antialiased; user-select: none; }
+input, textarea, .selectable { user-select: text; }
+h1, h2, h3, p { margin: 0; }
+button, input, textarea { font: inherit; color: inherit; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: var(--radius-sm); }
+::selection { background: var(--accent); color: #fff; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { border: 3px solid transparent; border-radius: 999px; background: var(--border-strong) padding-box; }
+::-webkit-scrollbar-thumb:hover { background: var(--accent) padding-box; }
+.muted { color: var(--text-muted); }
+.mono { font-family: var(--mono); font-size: 12.5px; }
+.spin { animation: spin 1s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes pop { from { opacity: 0; transform: translateY(-4px) scale(0.97); } to { opacity: 1; transform: none; } }
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.45; } }
+
+/* Animations d'apparition en « backwards » : une fois jouées, elles ne laissent aucune
+   transformation derrière elles, sinon chaque ligne devient une couche à part et passe par-dessus
+   les menus ouverts des lignes précédentes. */
+/* étiquette : mono, majuscules espacées */
+.eyebrow, .label, .field > label, .card-title, .nav-group, .stat dt, .status, .tag, .subtab, .peers-table th, .save-status {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+}

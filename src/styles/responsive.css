@@ -1,0 +1,20 @@
+/* Petites fenêtres et mouvements réduits : en dernier, pour l'emporter sur les règles précédentes. */
+
+@media (max-width: 880px) {
+  :root { --sidebar: 204px; }
+  .wrap { padding: 20px; }
+  .settings-layout { grid-template-columns: 1fr; gap: 16px; }
+  .settings-side { position: static; }
+  .settings-nav { grid-auto-flow: column; overflow-x: auto; }
+  .about { display: none; }
+  .settings-nav button { white-space: nowrap; }
+  .field { grid-template-columns: 1fr; }
+  .field > .input, .field > .select-trigger { grid-column: 1; grid-row: auto; }
+  .job-line { grid-template-columns: 26px minmax(0, 1fr) auto; }
+  .job-state { display: none; }
+  .category-row { grid-template-columns: minmax(0, 1fr) auto auto; }
+  .category-row input:first-child { grid-column: 1 / -1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; }
+}

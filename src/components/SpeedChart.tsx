@@ -1,5 +1,5 @@
 // Graphique du débit en direct : réception et envoi sur les 5 dernières minutes (un point par seconde).
-// Deux séries aux couleurs de la palette validée (--series-down / --series-up, voir styles.css),
+// Deux séries aux couleurs de la palette validée (--series-down / --series-up, voir styles/base.css),
 // légende avec la valeur actuelle, réticule et info-bulle au survol.
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react'
 import { api, type SpeedHistory } from '../api'

@@ -1,0 +1,9 @@
+/* Feuille de style de l'interface, un fichier par partie. L'ordre compte (à spécificité égale,
+   la dernière règle l'emporte) : responsive.css reste en dernier. */
+@import './base.css';
+@import './layout.css';
+@import './controls.css';
+@import './jobs.css';
+@import './settings.css';
+@import './overlays.css';
+@import './responsive.css';
