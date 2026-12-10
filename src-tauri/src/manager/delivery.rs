@@ -76,8 +76,52 @@ impl Manager {
         }
     }
 
+    /// Mise en ligne d'un téléchargement terminé : ce qu'il faut envoyer, zip si besoin, envoi
+    /// fichier par fichier, puis effacement de la copie locale si demandé.
     async fn deliver(&self, key: &JobKey) -> anyhow::Result<()> {
         let settings = self.settings();
+        let shipment = self.shipment(key, &settings)?;
+        let host = Host::open(&shipment.kind, &settings.storage_to, shipment.limits)?;
+        let raw_total: u64 = shipment.files.iter().map(|(_, _, size)| size).sum();
+        check_size(&host, raw_total)?;
+        // plusieurs fichiers ou un exécutable : un seul zip
+        let zip = archive::needed(&shipment.files);
+
+        self.with_common(key, |c| {
+            c.error = None;
+            c.error_notified = false;
+            c.delivery = Some(Delivery {
+                host: shipment.kind.clone(),
+                host_name: Some(host.name()),
+                state: DeliveryState::Uploading,
+                compressing: zip,
+                sent_bytes: 0,
+                total_bytes: raw_total,
+                links: Vec::new(),
+                expires_at: None,
+                deletable: host.can_delete(),
+            });
+        });
+        self.save_now();
+
+        // le zip reste sur le disque jusqu'à la fin de l'envoi, réussi ou non (garde effacé ici)
+        let (files, _archive) = self.pack(key, shipment.files, &shipment.name, zip).await?;
+        let total: u64 = files.iter().map(|(_, _, size)| size).sum();
+        let links = self.upload_all(key, &host, &files, &shipment.name, total).await?;
+
+        let expires_at = host.expiry_days().map(|days| now_ms() + u64::from(days) * 86_400_000);
+        self.update_delivery(key, |d| {
+            *d = Delivery { state: DeliveryState::Done, sent_bytes: total, links, expires_at, ..d.clone() };
+        });
+        if shipment.delete_local {
+            self.delete_local_copy(key, shipment.dest).await?;
+        }
+        Ok(())
+    }
+
+    /// Fichiers à envoyer et choix du service : ceux de l'envoi à la demande, sinon les réglages
+    /// (« Envoyer en ligne » choisi à l'ajout).
+    fn shipment(&self, key: &JobKey, settings: &Settings) -> anyhow::Result<Shipment> {
         let (files, name, dest, options) = {
             let data = self.data.lock();
             match key {
@@ -105,86 +149,62 @@ impl Manager {
             (None, JobKey::Torrent(hash)) => self.engine.selected_file_paths(hash)?,
             _ => unreachable!(),
         };
-        let name = name.unwrap_or_else(|| "fichiers".into());
         let (kind, limits, delete_local) = match options {
             Some(o) => (o.host.clone(), Some((o.expiry_days, o.max_downloads)), o.delete_local),
-            // réglages : seulement pour « Envoyer en ligne » choisi à l'ajout
             None => {
                 let delete = settings.storage_to.delete_after_upload && dest == Dest::StorageTo;
                 (settings.storage_to.host.clone(), None, delete)
             }
         };
-        let host = Host::open(&kind, &settings.storage_to, limits)?;
-        let raw_total: u64 = files.iter().map(|(_, _, size)| size).sum();
-        check_size(&host, raw_total)?;
-        // plusieurs fichiers ou un exécutable : un seul zip
-        let zip = archive::needed(&files);
+        Ok(Shipment { files, name: name.unwrap_or_else(|| "fichiers".into()), dest, kind, limits, delete_local })
+    }
 
-        self.with_common(key, |c| {
-            c.error = None;
-            c.error_notified = false;
-            c.delivery = Some(Delivery {
-                host: kind,
-                host_name: Some(host.name()),
-                state: DeliveryState::Uploading,
-                compressing: zip,
-                sent_bytes: 0,
-                total_bytes: raw_total,
-                links: Vec::new(),
-                expires_at: None,
-                deletable: host.can_delete(),
-            });
-        });
-        self.save_now();
-
-        // effacé à la fin de l'envoi, réussi ou non (et si la tâche est arrêtée)
-        let mut _archive = None;
-        let files = if zip {
-            let first = &files[0];
-            // à côté des fichiers (même disque), sous un nom propre à ce téléchargement
-            let base = first.1.ancestors().nth(Path::new(&first.0).components().count()).unwrap_or(Path::new("."));
-            let path = base.join(format!(".pocket-torrent-envoi-{}.zip", key.id().replace(':', "-")));
-            let temp = archive::TempArchive { path: path.clone() };
-            tracing::info!("{} fichier(s) mis dans un zip avant l'envoi : {}", files.len(), path.display());
-            let size = archive::write_async(path.clone(), files, |done| {
-                self.with_common(key, |c| {
-                    if let Some(d) = c.delivery.as_mut() {
-                        d.sent_bytes = done;
-                    }
-                });
-            })
+    /// Tout dans un seul zip si `zip` : écrit à côté des fichiers (même disque), sous un nom
+    /// propre à ce téléchargement. Renvoie les fichiers à envoyer et le garde qui efface le zip.
+    async fn pack(
+        &self,
+        key: &JobKey,
+        files: Vec<archive::Entry>,
+        name: &str,
+        zip: bool,
+    ) -> anyhow::Result<(Vec<archive::Entry>, Option<archive::TempArchive>)> {
+        if !zip {
+            return Ok((files, None));
+        }
+        let path = archive_path(&files[0], &key.id());
+        let temp = archive::TempArchive { path: path.clone() };
+        tracing::info!("{} fichier(s) mis dans un zip avant l'envoi : {}", files.len(), path.display());
+        let size = archive::write_async(path.clone(), files, |done| self.update_delivery(key, |d| d.sent_bytes = done))
             .await
             .context("préparation de l'archive zip")?;
-            _archive = Some(temp);
-            self.with_common(key, |c| {
-                if let Some(d) = c.delivery.as_mut() {
-                    d.compressing = false;
-                    d.sent_bytes = 0;
-                    d.total_bytes = size;
-                }
-            });
-            vec![(archive::file_name(&name), path, size)]
-        } else {
-            files
-        };
-        let total: u64 = files.iter().map(|(_, _, size)| size).sum();
+        self.update_delivery(key, |d| {
+            d.compressing = false;
+            d.sent_bytes = 0;
+            d.total_bytes = size;
+        });
+        Ok((vec![(archive::file_name(name), path, size)], Some(temp)))
+    }
 
+    /// Envoie les fichiers un par un. Le groupe de tous les fichiers (collection, dossier), créé
+    /// par le service au premier fichier s'il en fait, donne un seul lien pour le tout, en tête.
+    async fn upload_all(
+        &self,
+        key: &JobKey,
+        host: &Host,
+        files: &[archive::Entry],
+        name: &str,
+        total: u64,
+    ) -> anyhow::Result<Vec<Link>> {
         let http = host.client(&self.network());
         let mut links: Vec<Link> = Vec::new();
-        // groupe de tous les fichiers (collection, dossier), créé par le service au premier
-        // fichier s'il en fait : un seul lien pour le tout, en tête de liste
         let mut group: Option<Hosted> = None;
         let mut done_before = 0u64;
-        for (rel, path, size) in &files {
+        for (rel, path, size) in files {
             let file_name =
                 Path::new(rel).file_name().map_or_else(|| rel.clone(), |n| n.to_string_lossy().into_owned());
             let uploaded = host
                 .upload(&http, path, &file_name, files.len(), group.as_ref(), &mut |sent| {
-                    self.with_common(key, |c| {
-                        if let Some(d) = c.delivery.as_mut() {
-                            d.sent_bytes = done_before + sent;
-                        }
-                    });
+                    self.update_delivery(key, |d| d.sent_bytes = done_before + sent);
                 })
                 .await
                 .with_context(|| format!("envoi de « {rel} »"))?;
@@ -199,49 +219,46 @@ impl Manager {
             }
             // liens enregistrés au fil de l'eau : un arrêt en cours d'envoi permet quand même
             // de supprimer ce qui est déjà en ligne
-            self.with_common(key, |c| {
-                if let Some(d) = c.delivery.as_mut() {
-                    d.links = links.clone();
-                }
-            });
+            self.update_delivery(key, |d| d.links = links.clone());
         }
+        Ok(links)
+    }
 
-        let expires_at = host.expiry_days().map(|days| now_ms() + u64::from(days) * 86_400_000);
-        self.with_common(key, |c| {
-            if let Some(d) = c.delivery.as_mut() {
-                *d = Delivery { state: DeliveryState::Done, sent_bytes: total, links, expires_at, ..d.clone() };
-            }
-        });
-
-        if delete_local {
-            match key {
-                JobKey::Torrent(hash) => {
-                    self.engine
-                        .delete(hash, true)
-                        .await
-                        .context("fichiers envoyés, mais suppression locale impossible")?;
-                    if let Some(entry) = self.data.lock().torrents.get_mut(hash) {
-                        entry.removed = true;
-                    }
+    /// Fichiers envoyés effacés du PC (option « effacer une fois envoyé »).
+    async fn delete_local_copy(&self, key: &JobKey, dest: Dest) -> anyhow::Result<()> {
+        match key {
+            JobKey::Torrent(hash) => {
+                self.engine.delete(hash, true).await.context("fichiers envoyés, mais suppression locale impossible")?;
+                if let Some(entry) = self.data.lock().torrents.get_mut(hash) {
+                    entry.removed = true;
                 }
-                JobKey::Direct(id) => {
-                    let target = self.data.lock().directs.iter().find(|d| &d.id == id).map(|d| match dest {
-                        // dossier de travail propre à cet envoi
-                        Dest::StorageTo => d.folder.clone(),
-                        // gardé sur le PC : son dossier est celui des téléchargements, seul le fichier part
-                        Dest::Local => d.final_path.clone().unwrap_or_default(),
-                    });
-                    if let Some(target) = target.filter(|t| !t.as_os_str().is_empty()) {
-                        self.safe_remove(&target);
-                    }
-                    if let Some(entry) = self.data.lock().direct_mut(id) {
-                        entry.final_path = None;
-                    }
-                }
-                JobKey::Pending(_) => {}
             }
+            JobKey::Direct(id) => {
+                let target = self.data.lock().directs.iter().find(|d| &d.id == id).map(|d| match dest {
+                    // dossier de travail propre à cet envoi
+                    Dest::StorageTo => d.folder.clone(),
+                    // gardé sur le PC : son dossier est celui des téléchargements, seul le fichier part
+                    Dest::Local => d.final_path.clone().unwrap_or_default(),
+                });
+                if let Some(target) = target.filter(|t| !t.as_os_str().is_empty()) {
+                    self.safe_remove(&target);
+                }
+                if let Some(entry) = self.data.lock().direct_mut(id) {
+                    entry.final_path = None;
+                }
+            }
+            JobKey::Pending(_) => {}
         }
         Ok(())
+    }
+
+    /// Met à jour l'état de l'envoi en cours de ce téléchargement (progression, liens…).
+    fn update_delivery(&self, key: &JobKey, change: impl FnOnce(&mut Delivery)) {
+        self.with_common(key, |c| {
+            if let Some(d) = c.delivery.as_mut() {
+                change(d);
+            }
+        });
     }
 
     fn on_delivery_done(&self, key: &JobKey, result: anyhow::Result<()>) {
@@ -314,4 +331,40 @@ fn check_size(host: &Host, size: u64) -> anyhow::Result<()> {
         );
     }
     Ok(())
+}
+
+/// Ce qu'un envoi en ligne doit faire : fichiers, nom (zip, groupe), service et options.
+struct Shipment {
+    files: Vec<archive::Entry>,
+    name: String,
+    dest: Dest,
+    kind: UploadHost,
+    /// Durée de vie et limite de téléchargements choisies pour cet envoi (sinon les réglages).
+    limits: Option<(u8, u16)>,
+    delete_local: bool,
+}
+
+/// Emplacement du zip : dans le dossier du téléchargement (`first` : chemin relatif et chemin
+/// sur le disque de son premier fichier), donc sur le même disque, sous un nom propre à `job_id`.
+fn archive_path(first: &archive::Entry, job_id: &str) -> PathBuf {
+    let (rel, disk_path, _) = first;
+    let base = disk_path.ancestors().nth(Path::new(rel).components().count()).unwrap_or(Path::new("."));
+    base.join(format!(".pocket-torrent-envoi-{}.zip", job_id.replace(':', "-")))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use super::archive_path;
+
+    #[test]
+    fn zip_goes_next_to_the_download_folder() {
+        // torrent à dossier : « Saison/E01.mkv » dans D:\Séries → D:\Séries
+        let entry = ("Saison/E01.mkv".to_owned(), PathBuf::from(r"D:\Séries\Saison\E01.mkv"), 1);
+        assert_eq!(archive_path(&entry, "t:abc"), PathBuf::from(r"D:\Séries\.pocket-torrent-envoi-t-abc.zip"));
+        // fichier seul : son propre dossier
+        let entry = ("outil.exe".to_owned(), PathBuf::from(r"D:\Téléchargements\outil.exe"), 1);
+        assert_eq!(archive_path(&entry, "d:42"), PathBuf::from(r"D:\Téléchargements\.pocket-torrent-envoi-d-42.zip"));
+    }
 }
