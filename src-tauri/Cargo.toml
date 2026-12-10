@@ -4,7 +4,7 @@ version = "0.5.3"
 description = "Pocket Torrent : torrents et liens directs, avec VPN"
 authors = ["Nans"]
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.95"
 
 [lib]
 name = "pocket_torrent_lib"
@@ -52,7 +52,7 @@ tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 base64 = "0.22"
 # envoi en ligne : plusieurs fichiers (ou un exécutable) partent dans un seul zip, même version que celle de Tauri
-zip = { version = "4.6", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 # tests seulement : faux serveur storage.to (JSON) en bac à sable
 [dev-dependencies]
@@ -60,13 +60,13 @@ axum = { version = "0.8", default-features = false, features = ["tokio", "http1"
 
 [target.'cfg(windows)'.dependencies]
 # chemin réel des fichiers déposés (voir filedrop.rs) : mêmes versions que Tauri/wry
-webview2-com = "0.38"
-windows-core = "0.61"
+webview2-com = "0.39"
+windows-core = "0.62"
 pocket-torrent-tunnel = { path = "tunnel" }
 winreg = "0.56"
 # notifications (voir toast.rs) : mêmes versions que le module de notification de Tauri
-tauri-winrt-notification = "0.7"
-windows = { version = "0.61", features = ["UI_Notifications"] }
+tauri-winrt-notification = "0.8"
+windows = { version = "0.62", features = ["UI_Notifications"] }
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_Networking_WinSock",

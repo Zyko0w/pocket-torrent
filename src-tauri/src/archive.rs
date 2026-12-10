@@ -164,7 +164,7 @@ mod tests {
         assert_eq!(size, std::fs::metadata(&zip_path).unwrap().len());
 
         let mut archive = zip::ZipArchive::new(File::open(&zip_path).unwrap()).unwrap();
-        let mut names: Vec<String> = archive.file_names().map(String::from).collect();
+        let mut names: Vec<String> = archive.file_names().map(|name| name.unwrap().into_owned()).collect();
         names.sort();
         assert_eq!(names, ["MD5/QuickSFV.EXE", "MD5/doc/lisez-moi.txt"]);
         let mut read = String::new();
