@@ -5,85 +5,66 @@
 <h1 align="center">Pocket Torrent</h1>
 
 <p align="center">
-  Client BitTorrent pour Windows, avec VPN intégré et téléchargements directs.<br>
+  Le client BitTorrent léger pour Windows, avec VPN intégré.<br>
   Rapide, privé, sans compte ni télémétrie.
 </p>
 
 <p align="center">
-  <a href="https://github.com/Zyko0w/pocket-torrent/releases/latest"><b>⬇️ Télécharger la dernière version</b></a>
+  <a href="https://github.com/Zyko0w/pocket-torrent/releases"><img src="docs/images/bouton-windows.png" width="250" alt="Télécharger pour Windows"></a>
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/github/v/release/Zyko0w/pocket-torrent?label=version&color=7C3AED">
-  <img alt="Windows" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?logo=windows&logoColor=white">
-  <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white">
-  <img alt="Rust" src="https://img.shields.io/badge/Rust-moteur-000000?logo=rust&logoColor=white">
-  <img alt="React 19" src="https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black">
+  <a href="https://github.com/Zyko0w/pocket-torrent/releases">Toutes les versions</a> · <a href="NOUVEAUTES.md">Nouveautés</a> · <a href="#installer">Installer</a> · <a href="#sécurité">Sécurité</a>
 </p>
 
----
+<p align="center">
+  <img src="docs/images/banniere.jpg" alt="Pocket Torrent sur Windows">
+</p>
 
-## Présentation
+### Tout se télécharge ici
 
-Pocket Torrent est un client BitTorrent léger pour Windows, construit sur un moteur Rust. Il gère les liens magnet,
-les fichiers `.torrent` et les liens directs, protège la connexion avec un VPN WireGuard intégré, et peut même mettre
-les fichiers terminés en ligne avec un lien de partage.
+Liens magnet, fichiers `.torrent` et liens directs, avec reprise. Choisis les fichiers, les priorités et les limites de vitesse, même en cours de route.
 
-## Fonctionnalités
+### Le VPN déjà dedans
 
-### ⬇️ Téléchargement
-- Liens magnet, fichiers `.torrent` (glisser-déposer compris) et **liens directs HTTP(S)** avec reprise.
-- Sélection et priorité des fichiers, avant comme pendant le téléchargement.
-- File d'attente à trois niveaux de priorité, limites de vitesse globales et par torrent, planificateur horaire.
-- Catégories avec dossier dédié et dossier des téléchargements en cours.
-- **Flux RSS de séries** : ajout automatique des nouveaux épisodes (RSS, Atom, Jackett, Prowlarr, filtres regex).
-- Partage avec ratio et durée maximum.
-- **Création de torrents** à partir d'un fichier ou d'un dossier, partagés aussitôt : lien magnet à copier et fichier `.torrent` à enregistrer (public ou privé, trackers au choix). Les fichiers d'origine ne sont jamais effacés par l'application.
+Importe le fichier WireGuard de ton VPN : seuls les téléchargements passent par lui. S'il se coupe, tout s'arrête aussitôt et reprend à son retour.
 
-### 🛡️ Confidentialité
-- **Tunnel WireGuard intégré** (import du `.conf` du fournisseur), limité aux téléchargements.
-- Liaison stricte à l'interface du VPN, avec arrêt immédiat en cas de coupure et reprise automatique.
-- Proxy SOCKS5 sans fuite, redirection de port ProtonVPN (NAT-PMP).
-- Chiffrement entre pairs (MSE) et DNS over HTTPS.
-- Liste de blocage d'IP, détection des fichiers dangereux, analyse Microsoft Defender en option.
-- **Aucune télémétrie, aucun compte.**
+### Il se fait oublier
 
-### ☁️ Mise en ligne
-- Lien de partage en un clic sur **storage.to, GoFile, VikingFile** ou ton propre hébergeur (import des `.sxcu` de ShareX).
-- Automatique à la fin du téléchargement, ou à la demande ; durée de vie du lien et limite de téléchargements au choix.
+Le mode jeu ralentit ou met en pause dès qu'un jeu se lance. Un planificateur gère les horaires, et le PC peut s'éteindre à la fin.
 
-### 🎮 Confort
-- **Mode jeu** : ralentissement ou pause automatique au lancement d'un jeu.
-- Graphique du débit en direct, statistiques et état des trackers.
-- Arrêt du PC à la fin, démarrage avec Windows, notifications, association des liens magnet et `.torrent`.
-- Mises à jour signées, proposées au démarrage et installées seulement après accord.
+<p align="center">
+  <img src="docs/images/application.jpg" alt="Débit en direct et réglages du VPN">
+</p>
 
-### ⚙️ Moteur
-- Basé sur [librqbit](https://github.com/ikatson/rqbit) (Rust), étendu pour Pocket Torrent.
-- DHT, PEX, trackers HTTP/UDP, µTP, sources web (BEP 19), extension Fast (BEP 6), partage partiel (BEP 21),
-  priorité des pairs (BEP 40), DHT sécurisée (BEP 42), perçage de NAT (BEP 55), UPnP et NAT-PMP.
+### Tes séries arrivent seules
 
-## Installation
+Les flux RSS (Jackett et Prowlarr compris) ajoutent les nouveaux épisodes, filtrés comme tu veux.
 
-1. Télécharge `PocketTorrent_<version>_x64-setup.exe` depuis la
-   [dernière version](https://github.com/Zyko0w/pocket-torrent/releases/latest).
-2. Lance l'installateur (aucun droit administrateur requis).
-3. Si SmartScreen affiche un avertissement : **Informations complémentaires**, puis **Exécuter quand même**.
+### Partager en un clic
 
-Configuration requise : Windows 10 ou 11, 64 bits.
+Crée un torrent depuis un fichier ou un dossier, ou mets-le en ligne sur storage.to, GoFile, VikingFile ou ton propre hébergeur.
 
-## Mises à jour
+### Prudent par défaut
 
-Les nouvelles versions, publiées dans ce dépôt, sont proposées au démarrage et ne s'installent qu'après accord. Chaque mise à jour est
-signée ; l'application vérifie la signature avant installation et refuse tout fichier modifié.
+Échanges chiffrés, DNS chiffré, fichiers dangereux signalés, analyse Microsoft Defender et liste de blocage d'IP en option.
 
-| Fichier | Rôle |
-| --- | --- |
-| `PocketTorrent_<version>_x64-setup.exe` | Installateur |
-| `PocketTorrent_<version>_x64-setup.exe.sig` | Signature de l'installateur (mises à jour automatiques) |
-| `latest.json` | Description de la dernière version (mises à jour automatiques) |
+## Installer
 
-## Connexions réseau
+1. Ouvre la page des [versions](https://github.com/Zyko0w/pocket-torrent/releases) et prends le fichier `.exe` de la plus récente.
+2. Lance-le, sans droit administrateur. Si SmartScreen s'affiche : *Informations complémentaires*, puis *Exécuter quand même*.
+
+Windows 10 ou 11, 64 bits. Les mises à jour sont signées, proposées au démarrage et installées seulement après ton accord.
+
+Pour désinstaller : *Paramètres Windows › Applications*. Tes fichiers téléchargés sont conservés.
+
+## Sécurité
+
+Le projet a passé un audit et un test d'intrusion complets : voir [`docs/`](docs) et [`pentest/`](pentest).
+
+<details>
+<summary><b>Connexions réseau</b></summary>
+<br>
 
 Pocket Torrent n'établit que les connexions suivantes :
 
@@ -96,14 +77,19 @@ Pocket Torrent n'établit que les connexions suivantes :
 - hébergeur choisi pour la mise en ligne (storage.to, GoFile, VikingFile ou personnalisé), seulement pour les envois demandés ;
 - serveurs des flux RSS configurés (par le même chemin réseau que les téléchargements).
 
-## Désinstallation
+</details>
 
-**Paramètres Windows › Applications › Pocket Torrent › Désinstaller.** Les fichiers téléchargés sont
-conservés. Une option de l'assistant permet d'effacer aussi les réglages et la liste de téléchargements.
+<details>
+<summary><b>Moteur et protocoles</b></summary>
+<br>
 
-Historique : [nouveautés de chaque version](NOUVEAUTES.md).
+Basé sur [librqbit](https://github.com/ikatson/rqbit) (Rust), étendu pour Pocket Torrent : DHT, PEX, trackers HTTP et UDP, µTP, sources web (BEP 19), extension Fast (BEP 6), partage partiel (BEP 21), priorité des pairs (BEP 40), DHT sécurisée (BEP 42), perçage de NAT (BEP 55), UPnP et NAT-PMP.
 
-## Développement
+</details>
+
+<details>
+<summary><b>Développer</b></summary>
+<br>
 
 | Partie | Techno |
 |---|---|
@@ -123,11 +109,8 @@ Prérequis : [Rust](https://rustup.rs) et les Microsoft C++ Build Tools.
 
 Publier une version : [guide](docs/publier.md).
 
-## Sécurité
-
-Le projet a fait l'objet d'un audit et d'un test d'intrusion complets : voir [`docs/`](docs) et [`pentest/`](pentest).
+</details>
 
 ## Utilisation responsable
 
-Pocket Torrent est un outil de partage de fichiers. Son utilisation doit se limiter aux contenus que tu es autorisé
-à télécharger et à partager.
+Pocket Torrent est un outil de partage de fichiers. Utilise-le seulement pour les contenus que tu as le droit de télécharger et de partager.
