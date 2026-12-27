@@ -1,16 +1,17 @@
 # Construit une version signée de Pocket Torrent et prépare les fichiers de la release GitHub.
 #
 # Usage (dans une fenêtre PowerShell, pour pouvoir taper le mot de passe) :
-#   powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1 -Notes "Ce qui change"
+#   powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1
 #
+# Les notes viennent de NOUVEAUTES.md. Sur GitHub, la clé vient des secrets du dépôt.
 # Le mot de passe de la clé est demandé sans écho, gardé seulement le temps du build, jamais écrit.
 # Résultat dans src-tauri\target\release\publication\v<version>\ : installateur (sans espace dans
 # le nom, GitHub les remplace), sa signature et latest.json, prêts pour `gh release create`.
 
 param(
-    [Parameter(Mandatory = $true)][string]$Notes,
+    [string]$Notes,
     [string]$KeyPath = "$env:USERPROFILE\.tauri\torrent-cloud.key",
-    [string]$Repo = "Zyko0w/pocket-torrent-releases"
+    [string]$Repo = "Zyko0w/pocket-torrent"
 )
 
 $ErrorActionPreference = "Stop"
@@ -18,9 +19,20 @@ $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
 $version = (Get-Content "src-tauri\tauri.conf.json" -Raw | ConvertFrom-Json).version
-if (-not (Test-Path $KeyPath)) { throw "Clé de signature introuvable : $KeyPath" }
+if (-not $Notes) {
+    $text = [IO.File]::ReadAllText("$root\NOUVEAUTES.md") -replace "`r`n", "`n"
+    $found = [regex]::Match($text, "(?ms)^## $([regex]::Escape($version))\n(.*?)(?=^## |\z)")
+    if (-not $found.Success) { throw "Ajoutez une section « ## $version » dans NOUVEAUTES.md." }
+    $Notes = $found.Groups[1].Value.Trim()
+}
 Write-Host "Pocket Torrent $version" -ForegroundColor Cyan
 
+if ($env:TAURI_SIGNING_PRIVATE_KEY) {
+    npx tauri build
+    if ($LASTEXITCODE -ne 0) { throw "le build a échoué" }
+}
+else {
+if (-not (Test-Path $KeyPath)) { throw "Clé de signature introuvable : $KeyPath" }
 $secure = Read-Host "Mot de passe de la clé de signature" -AsSecureString
 $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
 try {
@@ -33,6 +45,7 @@ finally {
     # rien ne reste dans l'environnement ni en mémoire non gérée
     [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
     Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY, Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
+}
 }
 
 $bundle = "src-tauri\target\release\bundle\nsis"
@@ -54,6 +67,8 @@ $latest = [ordered]@{
     }
 }
 # UTF-8 sans BOM : l'updater lit du JSON strict
+New-Item -ItemType Directory -Force "$out\notes" | Out-Null
+[IO.File]::WriteAllText("$root\$out\notes\notes.md", $Notes, (New-Object Text.UTF8Encoding $false))
 [IO.File]::WriteAllText("$root\$out\latest.json", ($latest | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
 
 # calcul direct (.NET) : Get-FileHash manque quand Windows PowerShell est lancé depuis PowerShell 7

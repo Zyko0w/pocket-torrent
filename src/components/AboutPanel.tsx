@@ -6,7 +6,7 @@ import { Logo } from './Logo'
 import { useToast } from './Toast'
 
 /** Adresse affichée ; l'ouverture passe par une commande qui ne connaît que celle-ci (commands/app.rs). */
-const PROJECT_PAGE = 'github.com/Zyko0w/pocket-torrent-releases'
+const PROJECT_PAGE = 'github.com/Zyko0w/pocket-torrent'
 
 /** À propos, sous les onglets des réglages : version et page GitHub (versions publiées). */
 export function AboutPanel () {

@@ -10,11 +10,11 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Zyko0w/pocket-torrent-releases/releases/latest"><b>⬇️ Télécharger la dernière version</b></a>
+  <a href="https://github.com/Zyko0w/pocket-torrent/releases/latest"><b>⬇️ Télécharger la dernière version</b></a>
 </p>
 
 <p align="center">
-  <img alt="Version" src="https://img.shields.io/badge/version-0.5.3-7C3AED">
+  <img alt="Version" src="https://img.shields.io/github/v/release/Zyko0w/pocket-torrent?label=version&color=7C3AED">
   <img alt="Windows" src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?logo=windows&logoColor=white">
   <img alt="Tauri 2" src="https://img.shields.io/badge/Tauri-2-24C8DB?logo=tauri&logoColor=white">
   <img alt="Rust" src="https://img.shields.io/badge/Rust-moteur-000000?logo=rust&logoColor=white">
@@ -66,11 +66,42 @@ les fichiers terminés en ligne avec un lien de partage.
 ## Installation
 
 1. Télécharge `PocketTorrent_<version>_x64-setup.exe` depuis la
-   [dernière version](https://github.com/Zyko0w/pocket-torrent-releases/releases/latest).
+   [dernière version](https://github.com/Zyko0w/pocket-torrent/releases/latest).
 2. Lance l'installateur (aucun droit administrateur requis).
 3. Si SmartScreen affiche un avertissement : **Informations complémentaires**, puis **Exécuter quand même**.
 
 Configuration requise : Windows 10 ou 11, 64 bits.
+
+## Mises à jour
+
+Les nouvelles versions, publiées dans ce dépôt, sont proposées au démarrage et ne s'installent qu'après accord. Chaque mise à jour est
+signée ; l'application vérifie la signature avant installation et refuse tout fichier modifié.
+
+| Fichier | Rôle |
+| --- | --- |
+| `PocketTorrent_<version>_x64-setup.exe` | Installateur |
+| `PocketTorrent_<version>_x64-setup.exe.sig` | Signature de l'installateur (mises à jour automatiques) |
+| `latest.json` | Description de la dernière version (mises à jour automatiques) |
+
+## Connexions réseau
+
+Pocket Torrent n'établit que les connexions suivantes :
+
+- pairs, trackers et nœuds DHT des torrents ;
+- serveurs DNS chiffrés (Cloudflare, Quad9, Google) ;
+- GitHub, pour la recherche de mises à jour (désactivable) ;
+- routeur, pour l'ouverture du port (UPnP, NAT-PMP ; désactivée avec le VPN et en mode renforcé) ;
+- serveur VPN, pour la redirection de port (si activée) ;
+- proxy SOCKS5 choisi dans les réglages (s'il est activé, tout le trafic des téléchargements passe par lui) ;
+- hébergeur choisi pour la mise en ligne (storage.to, GoFile, VikingFile ou personnalisé), seulement pour les envois demandés ;
+- serveurs des flux RSS configurés (par le même chemin réseau que les téléchargements).
+
+## Désinstallation
+
+**Paramètres Windows › Applications › Pocket Torrent › Désinstaller.** Les fichiers téléchargés sont
+conservés. Une option de l'assistant permet d'effacer aussi les réglages et la liste de téléchargements.
+
+Historique : [nouveautés de chaque version](NOUVEAUTES.md).
 
 ## Développement
 
@@ -89,6 +120,8 @@ npm test               # tests de l'interface
 ```
 
 Prérequis : [Rust](https://rustup.rs) et les Microsoft C++ Build Tools.
+
+Publier une version : [guide](docs/publier.md).
 
 ## Sécurité
 

@@ -3,7 +3,7 @@
 use super::*;
 
 /// Page GitHub de Pocket Torrent (versions publiées), seule adresse que l'interface peut ouvrir.
-pub const PROJECT_PAGE: &str = "https://github.com/Zyko0w/pocket-torrent-releases";
+pub const PROJECT_PAGE: &str = "https://github.com/Zyko0w/pocket-torrent";
 
 /// Ouvre la page du projet dans le navigateur. Pas d'adresse fournie par la page : rien d'autre
 /// ne peut être lancé par ce biais.
