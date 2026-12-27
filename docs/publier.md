@@ -19,9 +19,7 @@ La clé est la même qu'avant ; en changer empêcherait les applications install
 
 ## Quitter l'ancien dépôt
 
-Les versions jusqu'à la 0.6.0 cherchent leurs mises à jour dans `pocket-torrent-releases`. Pour les amener ici :
+Les versions jusqu'à la 0.6.0 cherchent leurs mises à jour dans `pocket-torrent-releases`. Pour les amener ici, une fois la 0.6.1 publiée :
 
-1. *Actions → Anciennes versions → Run workflow* recopie ici les versions 0.1.1 à 0.6.0.
-2. Publiez la 0.6.1 dans ce dépôt.
-3. Dans `pocket-torrent-releases`, créez une version `v0.6.1` avec **seulement** le fichier `latest.json` de celle-ci. Il pointe vers ce dépôt, et la signature reste valable.
-4. Archivez l'ancien dépôt **sans le supprimer** : une application pas encore à jour y passera une dernière fois.
+1. Dans `pocket-torrent-releases`, créez une version `v0.6.1` avec **seulement** le fichier `latest.json` de celle-ci. Il pointe vers ce dépôt, et la signature reste valable.
+2. Archivez l'ancien dépôt **sans le supprimer** : une application pas encore à jour y passera une dernière fois.
