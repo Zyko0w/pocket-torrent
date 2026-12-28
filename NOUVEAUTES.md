@@ -2,7 +2,7 @@
 
 La section de la version courante est affichée dans l'application au moment de la mise à jour.
 
-## À venir
+## 0.7.1
 
 - Pocket Torrent sur Android : même moteur, magnets et fichiers `.torrent`, téléchargement écran éteint, Wi-Fi seulement par défaut.
 
