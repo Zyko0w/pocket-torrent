@@ -226,16 +226,8 @@ impl Manager {
         if delete_online {
             let delivery = self.with_common(&key, |c| c.delivery.clone()).flatten();
             // envoi sans compte chez un service qui ne permet pas de supprimer : rien à faire
-            if let Some(delivery) = delivery.filter(|d| d.deletable && !d.links.is_empty()) {
-                let host = Host::open(&delivery.host, &self.settings().storage_to, None)?;
-                let http = host.client(&self.network());
-                // un groupe (collection, dossier) emporte ses fichiers : inutile de les supprimer un par un
-                let grouped = delivery.links.iter().any(|l| l.kind == hosts::GROUP);
-                for link in delivery.links.iter().filter(|l| !grouped || l.kind == hosts::GROUP) {
-                    host.delete(&http, &link.kind, &link.key, &link.owner_token).await.with_context(|| {
-                        format!("suppression de « {} » sur {} impossible", link.name, delivery.host_name())
-                    })?;
-                }
+            for copy in delivery.iter().flat_map(Delivery::online_copies) {
+                self.delete_online_copy(&copy).await?;
             }
         }
 

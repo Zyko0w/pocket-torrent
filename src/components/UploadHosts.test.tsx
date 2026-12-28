@@ -68,6 +68,12 @@ describe('envoi en ligne', () => {
     expect(screen.queryByRole('checkbox', { name: /VikingFile/ })).toBeNull()
   })
 
+  it('les restes d’un envoi interrompu peuvent être supprimés, même sans lien actuel', () => {
+    const leftovers = [{ links: [{ name: 'a', size: 1, key: 'k', url: 'https://storage.to/k', kind: 'file' as const }] }]
+    render(<DeleteDialog job={makeJob({ status: 'error', delivery: delivery({ state: 'error', links: [], leftovers }) })} onCancel={vi.fn()} onConfirm={vi.fn()} />)
+    expect(screen.getByRole('checkbox', { name: /sur storage\.to/ })).toBeTruthy()
+  })
+
   it('le test de connexion porte sur le service choisi et affiche sa réponse', async () => {
     mocked.mockResolvedValue('storage.to joignable : 99.9 Go d’envoi restants sur 24 h (sans compte).')
     renderSection('storageTo')

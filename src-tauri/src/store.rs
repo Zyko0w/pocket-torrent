@@ -236,9 +236,29 @@ pub struct Delivery {
     /// VikingFile sans compte).
     #[serde(default = "yes")]
     pub deletable: bool,
+    /// Copies laissées en ligne par des envois interrompus, pas encore supprimées.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub leftovers: Vec<OnlineCopy>,
+}
+
+/// Fichiers en ligne chez un service.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OnlineCopy {
+    pub host: UploadHost,
+    pub links: Vec<Link>,
 }
 
 impl Delivery {
+    /// Tout ce que cet envoi a laissé en ligne et qui peut être supprimé.
+    pub fn online_copies(&self) -> Vec<OnlineCopy> {
+        let mut copies = self.leftovers.clone();
+        if self.deletable && !self.links.is_empty() {
+            copies.push(OnlineCopy { host: self.host.clone(), links: self.links.clone() });
+        }
+        copies
+    }
+
     /// Nom du service qui héberge les fichiers.
     pub fn host_name(&self) -> String {
         self.host_name.clone().unwrap_or_else(|| self.host.label().to_owned())
@@ -339,6 +359,9 @@ pub struct DirectEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub part_folder: Option<PathBuf>,
     pub part_path: Option<PathBuf>,
+    /// Version du fichier en cours de réception (voir `direct::FileState`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub validator: Option<String>,
     pub final_path: Option<PathBuf>,
     #[serde(flatten)]
     pub common: Common,

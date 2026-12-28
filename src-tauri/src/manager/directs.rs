@@ -18,6 +18,7 @@ impl Manager {
             let mut file = progress.file.lock();
             file.name = entry.name.clone();
             file.part_path = entry.part_path.clone();
+            file.validator = entry.validator.clone();
         }
         self.directs.lock().insert(
             id.to_owned(),

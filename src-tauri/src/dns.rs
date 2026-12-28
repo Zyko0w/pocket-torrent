@@ -6,6 +6,7 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -45,6 +46,9 @@ pub struct Resolver {
     mode: Mode,
     client: Option<reqwest::Client>,
     cache: Mutex<HashMap<String, (Instant, Vec<IpAddr>)>>,
+    /// Dernier serveur qui a répondu, essayé en premier : un serveur bloqué par le réseau ne fait
+    /// pas attendre 5 secondes à chaque nom.
+    preferred: AtomicUsize,
 }
 
 impl Resolver {
@@ -62,7 +66,7 @@ impl Resolver {
                 .build()
                 .ok(),
         };
-        Arc::new(Self { mode, client, cache: Mutex::new(HashMap::new()) })
+        Arc::new(Self { mode, client, cache: Mutex::new(HashMap::new()), preferred: AtomicUsize::new(0) })
     }
 
     pub async fn lookup(&self, host: &str) -> std::io::Result<Vec<IpAddr>> {
@@ -109,11 +113,14 @@ impl Resolver {
 
     async fn query_servers(&self, client: &reqwest::Client, host: &str) -> anyhow::Result<(Vec<IpAddr>, u32)> {
         let mut last_error = None;
-        for server in SERVERS {
+        let first = self.preferred.load(Ordering::Relaxed);
+        for index in (0..SERVERS.len()).map(|i| (first + i) % SERVERS.len()) {
+            let server = SERVERS[index];
             let (v4, v6) = tokio::join!(query(client, server, host, TYPE_A), query(client, server, host, TYPE_AAAA));
             match (v4, v6) {
                 (Err(err), Err(_)) => last_error = Some(err),
                 (a, b) => {
+                    self.preferred.store(index, Ordering::Relaxed);
                     let mut ips = Vec::new();
                     let mut ttl = u32::MAX;
                     for (list, t) in [a, b].into_iter().flatten() {

@@ -90,6 +90,8 @@ impl Manager {
         self.with_common(key, |c| {
             c.error = None;
             c.error_notified = false;
+            // envoi précédent interrompu : ce qu'il a déjà mis en ligne reste à supprimer
+            let leftovers = c.delivery.as_ref().map(Delivery::online_copies).unwrap_or_default();
             c.delivery = Some(Delivery {
                 host: shipment.kind.clone(),
                 host_name: Some(host.name()),
@@ -100,9 +102,11 @@ impl Manager {
                 links: Vec::new(),
                 expires_at: None,
                 deletable: host.can_delete(),
+                leftovers,
             });
         });
         self.save_now();
+        self.clean_leftovers(key).await;
 
         // le zip reste sur le disque jusqu'à la fin de l'envoi, réussi ou non (garde effacé ici)
         let (files, _archive) = self.pack(key, shipment.files, &shipment.name, zip).await?;
@@ -117,6 +121,39 @@ impl Manager {
             self.delete_local_copy(key, shipment.dest).await?;
         }
         Ok(())
+    }
+
+    /// Supprime des fichiers en ligne. Un groupe (collection, dossier) emporte ses fichiers :
+    /// inutile de les supprimer un par un.
+    pub(super) async fn delete_online_copy(&self, copy: &OnlineCopy) -> anyhow::Result<()> {
+        let host = Host::open(&copy.host, &self.settings().storage_to, None)?;
+        let http = host.client(&self.network());
+        let grouped = copy.links.iter().any(|l| l.kind == hosts::GROUP);
+        for link in copy.links.iter().filter(|l| !grouped || l.kind == hosts::GROUP) {
+            host.delete(&http, &link.kind, &link.key, &link.owner_token)
+                .await
+                .with_context(|| format!("suppression de « {} » sur {} impossible", link.name, host.name()))?;
+        }
+        Ok(())
+    }
+
+    /// Avant un nouvel envoi, supprime ce que les précédents ont laissé en ligne. Ce qui résiste
+    /// est gardé en mémoire : la suppression du téléchargement réessaiera.
+    async fn clean_leftovers(&self, key: &JobKey) {
+        let leftovers =
+            self.with_common(key, |c| c.delivery.as_ref().map(|d| d.leftovers.clone())).flatten().unwrap_or_default();
+        if leftovers.is_empty() {
+            return;
+        }
+        let mut kept = Vec::new();
+        for copy in leftovers {
+            if let Err(err) = self.delete_online_copy(&copy).await {
+                tracing::warn!("envoi interrompu : {err:#}");
+                kept.push(copy);
+            }
+        }
+        self.update_delivery(key, |d| d.leftovers = kept);
+        self.save_now();
     }
 
     /// Fichiers à envoyer et choix du service : ceux de l'envoi à la demande, sinon les réglages
@@ -297,7 +334,9 @@ impl Manager {
                 tracing::error!("{name} : {message}");
                 self.with_common(key, |c| {
                     c.error = Some(message.clone());
-                    if let Some(d) = c.delivery.as_mut() {
+                    // tout est en ligne, seul l'effacement local a échoué : réessayer renverrait tout et
+                    // supprimerait des liens peut-être déjà partagés
+                    if let Some(d) = c.delivery.as_mut().filter(|d| d.state != DeliveryState::Done) {
                         d.state = DeliveryState::Error;
                     }
                 });

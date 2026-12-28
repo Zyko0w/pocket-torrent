@@ -32,6 +32,8 @@ impl Manager {
             queued.iter().enumerate().map(|(position, slot)| (slot.key.id(), position + 1)).collect();
         for job in &mut jobs {
             job.queue_position = positions.get(&job.id).copied();
+            // hors verrou : un disque endormi ou un partage réseau lent ne bloque pas le reste
+            job.source_file.take_if(|p| !Path::new(p).is_file());
         }
         jobs.sort_by_key(|job| std::cmp::Reverse(job.added_at));
 
@@ -84,7 +86,8 @@ fn base_job(id: String, kind: &'static str, common: &Common) -> JobView {
         finished_at: common.finished_at,
         // les preuves de propriété storage.to restent côté Rust
         delivery: common.delivery.clone().map(|mut delivery| {
-            delivery.links.iter_mut().for_each(|link| link.owner_token.clear());
+            let leftovers = delivery.leftovers.iter_mut().flat_map(|copy| &mut copy.links);
+            delivery.links.iter_mut().chain(leftovers).for_each(|link| link.owner_token.clear());
             delivery
         }),
         limit_kbps: 0,
@@ -113,7 +116,7 @@ fn torrent_job(hash: &str, entry: &TorrentEntry, view: Option<&TorrentView>) -> 
     job.selected_files = entry.selected_files;
     job.limit_kbps = entry.limit_kbps;
     job.created = entry.created;
-    job.source_file = entry.source_file.as_deref().filter(|p| p.is_file()).map(|p| p.to_string_lossy().into_owned());
+    job.source_file = entry.source_file.as_deref().map(|p| p.to_string_lossy().into_owned());
 
     let Some(view) = view else {
         job.progress_bytes = entry.wanted_bytes;
@@ -148,7 +151,7 @@ fn pending_job(pending: &PendingTorrent, search: Option<&Search>) -> JobView {
     let mut job = base_job(format!("p:{}", pending.id), "torrent", &pending.common);
     job.name = pending.name.clone();
     job.link = Some(pending.link.clone());
-    job.source_file = Path::new(&pending.link).is_file().then(|| pending.link.clone());
+    job.source_file = Some(pending.link.clone());
     job.status = if pending.common.error.is_some() { "error" } else { "metadata" };
     if let Some(search) = search.filter(|_| pending.common.error.is_none()) {
         job.search_secs = Some(search.started.elapsed().as_secs());
@@ -220,8 +223,10 @@ mod tests {
             kind: "file".into(),
             owner_token: "owner_v1_secret".into(),
         };
+        let old = Link { key: "ancien".into(), owner_token: "owner_v1_secret_ancien".into(), ..link.clone() };
         let common = Common {
             delivery: Some(Delivery {
+                leftovers: vec![OnlineCopy { host: UploadHost::StorageTo, links: vec![old] }],
                 host: UploadHost::StorageTo,
                 host_name: None,
                 deletable: true,
@@ -239,5 +244,10 @@ mod tests {
         assert!(!json.contains("owner_v1_secret") && !json.contains("ownerToken"), "{json}");
         // le jeton reste bien enregistré côté Rust (suppression possible plus tard)
         assert!(serde_json::to_string(&common).unwrap().contains("owner_v1_secret"));
+        // un envoi relancé garde de quoi supprimer les copies des précédents
+        let copies = common.delivery.unwrap().online_copies();
+        let keys: Vec<&str> = copies.iter().flat_map(|c| &c.links).map(|l| l.key.as_str()).collect();
+        assert_eq!(keys, ["ancien", "FQxyz1234"]);
+        assert!(copies.iter().flat_map(|c| &c.links).all(|l| !l.owner_token.is_empty()));
     }
 }

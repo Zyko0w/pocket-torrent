@@ -16,7 +16,7 @@ export function DeleteDialog ({ job, onCancel, onConfirm }: DeleteDialogProps) {
   const finished = job ? job.status === 'done' || job.status === 'seeding' : false
   const running = Boolean(job && !finished && job.status !== 'error')
   // envoi sans compte chez un service qui ne permet pas de supprimer : rien à proposer
-  const online = Boolean(job?.delivery?.links.length) && job?.delivery?.deletable !== false
+  const online = (Boolean(job?.delivery?.links.length) && job?.delivery?.deletable !== false) || Boolean(job?.delivery?.leftovers?.length)
   const source = job?.sourceFile ?? null
   // fichiers déjà envoyés puis effacés du PC : rien à supprimer localement
   // torrent créé ici : ses fichiers sont les originaux, jamais effacés (refusé aussi côté Rust)

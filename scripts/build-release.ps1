@@ -1,9 +1,10 @@
-# Construit une version signée de Pocket Torrent et prépare les fichiers de la release GitHub.
+# Construit une version signée de Pocket Torrent sur ce PC et prépare les fichiers de la release GitHub.
+# Secours : normalement, GitHub s'en charge (.github/workflows/ci.yml et .github/publier.sh).
 #
 # Usage (dans une fenêtre PowerShell, pour pouvoir taper le mot de passe) :
 #   powershell -ExecutionPolicy Bypass -File scripts\build-release.ps1
 #
-# Les notes viennent de NOUVEAUTES.md. Sur GitHub, la clé vient des secrets du dépôt.
+# Les notes viennent de NOUVEAUTES.md. Une clé déjà dans l'environnement est utilisée telle quelle.
 # Le mot de passe de la clé est demandé sans écho, gardé seulement le temps du build, jamais écrit.
 # Résultat dans src-tauri\target\release\publication\v<version>\ : installateur (sans espace dans
 # le nom, GitHub les remplace), sa signature et latest.json, prêts pour `gh release create`.

@@ -12,7 +12,9 @@ use librqbit::Session;
 use parking_lot::Mutex;
 use percent_encoding::percent_decode_str;
 use reqwest::StatusCode;
-use reqwest::header::{CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE, RANGE};
+use reqwest::header::{
+    CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE, ETAG, HeaderValue, IF_RANGE, LAST_MODIFIED, RANGE,
+};
 use tokio::io::AsyncWriteExt;
 
 const USER_AGENT: &str =
@@ -201,6 +203,9 @@ pub struct FileState {
     pub name: Option<String>,
     /// Fichier « .part » en cours d'écriture.
     pub part_path: Option<PathBuf>,
+    /// Version du fichier annoncée par le serveur (ETag ou date) : une reprise n'a de sens que
+    /// si elle n'a pas changé.
+    pub validator: Option<String>,
     /// Vrai quand le lien est résolu et que les octets arrivent.
     pub started: bool,
 }
@@ -231,20 +236,34 @@ pub struct Download {
     pub check_space: SpaceCheck,
 }
 
+/// Échecs de suite, sans rien recevoir de plus, avant d'abandonner.
+const MAX_ATTEMPTS: u32 = 5;
+/// Octets de plus qu'avant qui font repartir le compte des échecs.
+const REAL_PROGRESS: u64 = 16 * 1024;
+const RETRY_PAUSE: Duration = if cfg!(test) { Duration::from_millis(20) } else { Duration::from_secs(2) };
+
 /// Télécharge dans `dir` puis renomme le « .part ». Renvoie le chemin final.
 pub async fn run(client: &reqwest::Client, job: Download) -> Result<PathBuf, DownloadError> {
     let mut attempt = 0;
+    // le plus loin atteint : un serveur qui fait toujours repartir de zéro ne compte pas comme un progrès
+    let mut best = job.progress.received.load(Ordering::Relaxed);
     loop {
         attempt += 1;
         match fetch(client, &job, &job.url).await {
             Ok(path) => return Ok(path),
             Err(Attempt::Fatal(err)) => return Err(err),
             Err(Attempt::Retry { error }) => {
-                if attempt >= 5 {
+                // gros fichier, ligne instable : une coupure de temps en temps ne doit pas tout arrêter
+                let received = job.progress.received.load(Ordering::Relaxed);
+                if received >= best.saturating_add(REAL_PROGRESS) {
+                    best = received;
+                    attempt = 1;
+                }
+                if attempt >= MAX_ATTEMPTS {
                     return Err(DownloadError::Failed(error.context("téléchargement impossible")));
                 }
                 tracing::warn!(attempt, "téléchargement direct interrompu : {error:#}");
-                tokio::time::sleep(Duration::from_secs(2 * attempt)).await;
+                tokio::time::sleep(RETRY_PAUSE * attempt).await;
             }
         }
     }
@@ -271,14 +290,19 @@ async fn fetch(client: &reqwest::Client, job: &Download, url: &str) -> Result<Pa
     let mut received = if resume { on_disk } else { 0 };
     let length =
         response.headers().get(CONTENT_LENGTH).and_then(|v| v.to_str().ok()).and_then(|v| v.parse::<u64>().ok());
-    if progress.total.load(Ordering::Relaxed) == 0
-        && let Some(length) = length
-    {
-        progress.total.store(length.saturating_add(received), Ordering::Relaxed);
+    // repris du début : le fichier a pu changer, l'ancienne taille ne vaut plus rien
+    if !resume || progress.total.load(Ordering::Relaxed) == 0 {
+        progress.total.store(length.map_or(0, |l| l.saturating_add(received)), Ordering::Relaxed);
     }
 
     let part = prepare_part(job, &response, existing_part)?;
-    progress.file.lock().started = true;
+    {
+        let mut file = progress.file.lock();
+        file.started = true;
+        if !resume {
+            file.validator = validator(&response);
+        }
+    }
     progress.received.store(received, Ordering::Relaxed);
     let total = progress.total.load(Ordering::Relaxed);
     if total > received {
@@ -319,15 +343,30 @@ async fn connect(
     let mut request = client.get(url);
     if on_disk > 0 {
         request = request.header(RANGE, format!("bytes={on_disk}-"));
+        // fichier changé depuis : le serveur renvoie tout au lieu d'une suite qui n'irait pas avec le début
+        let validator = progress.file.lock().validator.clone();
+        if let Some(value) = validator.and_then(|v| HeaderValue::from_str(&v).ok()) {
+            request = request.header(IF_RANGE, value);
+        }
     }
     let response = request.send().await.map_err(|e| retry(anyhow::Error::from(e.without_url())))?;
     let status = response.status();
+    let known_total = progress.total.load(Ordering::Relaxed);
+    let restart = |reason: &str| {
+        if let Some(part) = existing_part {
+            let _ = std::fs::OpenOptions::new().write(true).open(part).and_then(|f| f.set_len(0));
+        }
+        progress.received.store(0, Ordering::Relaxed);
+        Err(retry(anyhow!("{reason} : reprise depuis le début")))
+    };
     if status == StatusCode::RANGE_NOT_SATISFIABLE
         && on_disk > 0
-        && on_disk == progress.total.load(Ordering::Relaxed)
         && let Some(part) = existing_part
     {
-        return Ok(Connection::AlreadyComplete(part.to_path_buf()));
+        if on_disk == known_total && range_total(&response).is_none_or(|total| total == known_total) {
+            return Ok(Connection::AlreadyComplete(part.to_path_buf()));
+        }
+        return restart("le fichier du serveur a changé");
     }
     if !status.is_success() {
         let error = anyhow!("le serveur a répondu HTTP {status}");
@@ -342,11 +381,11 @@ async fn connect(
     // reprise : le serveur doit renvoyer exactement la suite, sinon ces octets seraient collés
     // au mauvais endroit (fichier corrompu). Le « .part » est vidé et tout est repris du début.
     if resume && range_start(&response) != Some(on_disk) {
-        if let Some(part) = existing_part {
-            let _ = std::fs::OpenOptions::new().write(true).open(part).and_then(|f| f.set_len(0));
-        }
-        progress.received.store(0, Ordering::Relaxed);
-        return Err(retry(anyhow!("le serveur n'a pas renvoyé la suite demandée : reprise depuis le début")));
+        return restart("le serveur n'a pas renvoyé la suite demandée");
+    }
+    // serveur sans ETag ni date : une autre taille trahit au moins un autre fichier
+    if resume && known_total > 0 && range_total(&response).is_some_and(|total| total != known_total) {
+        return restart("le fichier du serveur a changé");
     }
     Ok(Connection::Stream { response, resume })
 }
@@ -447,6 +486,17 @@ fn range_start(response: &reqwest::Response) -> Option<u64> {
     value.trim().strip_prefix("bytes")?.trim_start().split('-').next()?.trim().parse().ok()
 }
 
+/// Taille complète annoncée avec la plage (`Content-Range: bytes 100-199/200` ou `bytes */200`).
+fn range_total(response: &reqwest::Response) -> Option<u64> {
+    response.headers().get(CONTENT_RANGE)?.to_str().ok()?.rsplit_once('/')?.1.trim().parse().ok()
+}
+
+/// Ce qui identifie cette version du fichier : ETag « fort », sinon date de modification.
+fn validator(response: &reqwest::Response) -> Option<String> {
+    let text = |name| response.headers().get(name).and_then(|v: &HeaderValue| v.to_str().ok()).map(str::to_owned);
+    text(ETAG).filter(|tag| tag.starts_with('"')).or_else(|| text(LAST_MODIFIED)).filter(|v| v.len() <= 512)
+}
+
 /// Range le « .part » terminé sous son nom final.
 fn finish(job: &Download, part: PathBuf, received: u64) -> Result<PathBuf, Attempt> {
     let progress = &job.progress;
@@ -460,7 +510,9 @@ fn finish(job: &Download, part: PathBuf, received: u64) -> Result<PathBuf, Attem
     if final_path.exists() {
         final_path = unique_path(&final_dir, &final_name);
     }
-    crate::relocate::move_file(&part, &final_path)
+    // vers un autre disque, c'est une copie de plusieurs minutes : les autres tâches de ce thread
+    // passent ailleurs. Pas `spawn_blocking` : une pause pendant la copie perdrait la trace du fichier.
+    tokio::task::block_in_place(|| crate::relocate::move_file(&part, &final_path))
         .with_context(|| format!("impossible de ranger {} dans {}", part.display(), final_dir.display()))
         .map_err(|e| Attempt::Fatal(DownloadError::Failed(e)))?;
     {
@@ -596,6 +648,11 @@ mod pentest_tests {
         let _ = stream.write_all(body).await;
     }
 
+    /// Nouvelle version d'un fichier modifié sur le serveur, plus courte.
+    fn new_body() -> Vec<u8> {
+        (0..LEN - 50_000).map(|i| (i * 11 % 241) as u8).collect()
+    }
+
     /// Faux serveur : noms piégés, reprises fausses, flux sans fin, taille absurde.
     async fn hostile_server() -> SocketAddr {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -617,6 +674,7 @@ mod pentest_tests {
                         .lines()
                         .find_map(|l| l.strip_prefix("range: bytes="))
                         .and_then(|r| r.trim().trim_end_matches('-').parse().ok());
+                    let if_range = request.lines().find_map(|l| l.strip_prefix("if-range: ")).map(str::to_owned);
                     let body = body();
                     match (path.as_str(), range) {
                         (p, _) if p.starts_with("/nom/") => {
@@ -649,6 +707,55 @@ mod pentest_tests {
                                 "416 Range Not Satisfiable\r\nContent-Range: bytes */{LEN}\r\nContent-Length: 0"
                             );
                             respond(&mut stream, &head, b"").await;
+                        }
+                        // fichier modifié : la suite n'est donnée qu'à qui a déjà la nouvelle version
+                        ("/change", Some(r)) if if_range.as_deref() != Some("\"v1\"") => {
+                            let new = new_body();
+                            let head = format!(
+                                "206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {r}-{}/{}",
+                                new.len() - r,
+                                new.len() - 1,
+                                new.len()
+                            );
+                            respond(&mut stream, &head, &new[r..]).await;
+                        }
+                        ("/change" | "/change-sans-version" | "/raccourci", None) | ("/change", Some(_)) => {
+                            let new = new_body();
+                            let head = format!("200 OK\r\nETag: \"v2\"\r\nContent-Length: {}", new.len());
+                            respond(&mut stream, &head, &new).await;
+                        }
+                        // ne connaît pas If-Range : seule la taille trahit le changement
+                        ("/change-sans-version", Some(r)) => {
+                            let new = new_body();
+                            let head = format!(
+                                "206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {r}-{}/{}",
+                                new.len() - r,
+                                new.len() - 1,
+                                new.len()
+                            );
+                            respond(&mut stream, &head, &new[r..]).await;
+                        }
+                        // plus court que ce qui est déjà là
+                        ("/raccourci", Some(_)) => {
+                            let head = format!(
+                                "416 Range Not Satisfiable\r\nContent-Range: bytes */{}\r\nContent-Length: 0",
+                                new_body().len()
+                            );
+                            respond(&mut stream, &head, b"").await;
+                        }
+                        // ligne instable : coupe tous les 40 000 octets
+                        ("/instable", r) => {
+                            let r = r.unwrap_or(0);
+                            let head = format!(
+                                "206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {r}-{}/{LEN}",
+                                LEN - r,
+                                LEN - 1
+                            );
+                            respond(&mut stream, &head, &body[r..LEN.min(r + 40_000)]).await;
+                        }
+                        // coupe toujours au même endroit et ne sait pas reprendre
+                        ("/bloque", _) => {
+                            respond(&mut stream, &format!("200 OK\r\nContent-Length: {LEN}"), &body[..40_000]).await;
                         }
                         ("/sans-fin", _) => {
                             respond(&mut stream, "200 OK", b"").await;
@@ -685,6 +792,7 @@ mod pentest_tests {
             let mut file = progress.file.lock();
             file.name = Some("film.bin".into());
             file.part_path = Some(part);
+            file.validator = Some("\"v1\"".into());
         }
         let job = Download {
             url: case.url,
@@ -759,6 +867,31 @@ mod pentest_tests {
             assert_eq!(path, dir.join("film.bin"), "{route}");
             assert!(std::fs::read(&path).unwrap() == body, "{route} : fichier corrompu");
         }
+
+        // 2 bis. fichier modifié sur le serveur pendant une pause : jamais un mélange des deux versions
+        for (route, already) in [("change", 100_000), ("change-sans-version", 100_000), ("raccourci", 280_000)] {
+            let dir = root.join(route);
+            let case = Case {
+                url: format!("http://{addr}/{route}"),
+                dir: dir.clone(),
+                part: Some(body[..already].to_vec()),
+                check_space: any_space.clone(),
+            };
+            let path = ok(run_case(&session, case).await);
+            assert!(std::fs::read(&path).unwrap() == new_body(), "{route} : fichier corrompu");
+        }
+
+        // 2 ter. ligne instable : sept coupures n'arrêtent pas un téléchargement qui avance…
+        let start = |route: &str| Case {
+            url: format!("http://{addr}/{route}"),
+            dir: root.join(route),
+            part: None,
+            check_space: any_space.clone(),
+        };
+        let path = ok(run_case(&session, start("instable")).await);
+        assert!(std::fs::read(&path).unwrap() == body, "instable : fichier corrompu");
+        // …mais un serveur qui fait toujours repartir de zéro finit par être abandonné
+        assert!(matches!(run_case(&session, start("bloque")).await, Err(DownloadError::Failed(_))));
 
         // 3. flux sans fin, sans taille annoncée : mis en pause dès que le disque est « plein »
         let checks = Arc::new(AtomicU32::new(0));

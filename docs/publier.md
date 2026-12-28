@@ -17,6 +17,8 @@ La clé est la même qu'avant ; en changer empêcherait les applications install
 | `TAURI_SIGNING_PRIVATE_KEY` | contenu de `%USERPROFILE%\.tauri\torrent-cloud.key` |
 | `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | son mot de passe |
 
+Seule l'étape de signature voit cette clé ; l'installateur est construit avant, sans elle. Le numéro de version est signé avec lui, et l'application le vérifie : pour signer à la main, ajoutez `--app-version` à `tauri signer sign`.
+
 ## Quitter l'ancien dépôt
 
 Les versions jusqu'à la 0.6.0 cherchent leurs mises à jour dans `pocket-torrent-releases`. Pour les amener ici, une fois la 0.6.1 publiée :

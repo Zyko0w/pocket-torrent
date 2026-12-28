@@ -312,4 +312,5 @@ pub(super) fn snapshot_progress(entry: &mut DirectEntry, progress: &Progress) {
         entry.name = file.name.clone();
     }
     entry.part_path = file.part_path.clone();
+    entry.validator = file.validator.clone();
 }

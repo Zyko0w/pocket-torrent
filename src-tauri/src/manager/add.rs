@@ -135,6 +135,7 @@ impl Manager {
             folder,
             part_folder,
             part_path: None,
+            validator: None,
             final_path: None,
             common,
         });

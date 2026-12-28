@@ -15,6 +15,8 @@ use crate::settings::RssFeed;
 const MAX_FEED_BYTES: usize = 5 * 1024 * 1024;
 /// Éléments et épisodes retenus par flux (les plus anciens sont oubliés).
 const MEMORY: usize = 3000;
+/// Essais d'ajout d'un élément (site du .torrent en panne…) avant d'y renoncer.
+const MAX_TRIES: u32 = 10;
 const SEEN_FILE: &str = "rss-vus.json";
 
 /// Éléments déjà vus d'un flux, gardés d'un lancement à l'autre.
@@ -24,6 +26,9 @@ pub(super) struct FeedSeen {
     initialized: bool,
     ids: VecDeque<String>,
     episodes: VecDeque<String>,
+    /// Éléments dont l'ajout a échoué, à réessayer : nombre d'essais.
+    #[serde(skip_serializing_if = "HashMap::is_empty")]
+    failures: HashMap<String, u32>,
 }
 
 impl FeedSeen {
@@ -32,6 +37,19 @@ impl FeedSeen {
             list.pop_front();
         }
         list.push_back(value);
+    }
+
+    /// Ajout raté : l'élément redevient nouveau pour la prochaine vérification. Faux s'il a
+    /// épuisé ses essais.
+    fn retry(&mut self, id: &str) -> bool {
+        let tries = self.failures.entry(id.to_owned()).or_default();
+        *tries += 1;
+        if *tries >= MAX_TRIES {
+            self.failures.remove(id);
+            return false;
+        }
+        self.ids.retain(|seen| seen != id);
+        true
     }
 }
 
@@ -78,20 +96,23 @@ pub(super) fn select_new(
         }
         return Vec::new();
     }
+    // sortis du flux : plus rien à réessayer
+    seen.failures.retain(|id, _| items.iter().any(|item| &item.id == id));
     let mut chosen: Vec<(rss::FeedItem, Option<String>)> = Vec::new();
     // du plus ancien au plus récent : les épisodes arrivent dans l'ordre
     for item in items.iter().rev() {
         if seen.ids.contains(&item.id) {
             continue;
         }
-        FeedSeen::remember(&mut seen.ids, item.id.clone());
-        if !filter.matches(&item.title) {
+        let episode = if skip_repeats { rss::episode_key(&item.title) } else { None };
+        let wanted = filter.matches(&item.title);
+        // même épisode déjà choisi à l'instant : laissé de côté sans être noté comme vu, il servira
+        // la prochaine fois si l'ajout du premier échoue
+        if wanted && episode.is_some() && chosen.iter().any(|(_, e)| *e == episode) {
             continue;
         }
-        let episode = if skip_repeats { rss::episode_key(&item.title) } else { None };
-        if let Some(key) = &episode
-            && (seen.episodes.contains(key) || chosen.iter().any(|(_, e)| e.as_ref() == Some(key)))
-        {
+        FeedSeen::remember(&mut seen.ids, item.id.clone());
+        if !wanted || episode.as_ref().is_some_and(|key| seen.episodes.contains(key)) {
             continue;
         }
         chosen.push((item.clone(), episode));
@@ -198,7 +219,7 @@ impl Manager {
             let link = match self.feed_link(feed, &item.link, &item.title).await {
                 Ok(link) => link,
                 Err(err) => {
-                    tracing::warn!("flux RSS « {} » : « {} » non ajouté : {err:#}", feed.name, item.title);
+                    self.retry_later(feed, &item, &err);
                     continue;
                 }
             };
@@ -207,13 +228,14 @@ impl Manager {
                 // déjà là (ajouté à la main, ou par un autre flux) : l'épisode compte comme récupéré
                 Err(err) if format!("{err}").contains("déjà dans la liste") => {}
                 Err(err) => {
-                    tracing::warn!("flux RSS « {} » : « {} » non ajouté : {err:#}", feed.name, item.title);
+                    self.retry_later(feed, &item, &err);
                     continue;
                 }
             }
+            let mut feeds = self.feeds.lock();
+            let seen = self.load_seen(&mut feeds).entry(feed.id.clone()).or_default();
+            seen.failures.remove(&item.id);
             if let Some(key) = episode {
-                let mut feeds = self.feeds.lock();
-                let seen = self.load_seen(&mut feeds).entry(feed.id.clone()).or_default();
                 FeedSeen::remember(&mut seen.episodes, key);
             }
         }
@@ -221,6 +243,14 @@ impl Manager {
             self.save_now();
         }
         Ok(added)
+    }
+
+    /// Élément non ajouté (site en panne, disque plein…) : réessayé à la prochaine vérification.
+    fn retry_later(&self, feed: &RssFeed, item: &rss::FeedItem, err: &anyhow::Error) {
+        let mut feeds = self.feeds.lock();
+        let seen = self.load_seen(&mut feeds).entry(feed.id.clone()).or_default();
+        let next = if seen.retry(&item.id) { "nouvel essai à la prochaine vérification" } else { "abandonné" };
+        tracing::warn!("flux RSS « {} » : « {} » non ajouté, {next} : {err:#}", feed.name, item.title);
     }
 
     /// Lien à ajouter pour un élément : le magnet tel quel ; un .torrent venu d'Internet est
@@ -395,6 +425,29 @@ mod tests {
         // doublons autorisés si l'option est coupée
         let mut seen = FeedSeen { initialized: true, ..Default::default() };
         assert_eq!(select_new(&mut seen, &feed, &words("série"), false).len(), 2);
+    }
+
+    #[test]
+    fn failed_items_are_tried_again_but_not_forever() {
+        let mut seen = FeedSeen { initialized: true, ..Default::default() };
+        let feed = vec![item("b", "Série S02E05 720p"), item("a", "Série S02E05 1080p")];
+        let pick = |seen: &mut FeedSeen| -> Vec<String> {
+            select_new(seen, &feed, &words("série"), true).into_iter().map(|(i, _)| i.id).collect()
+        };
+        // le site du .torrent est en panne : le même élément revient, puis est abandonné
+        for _ in 1..MAX_TRIES {
+            assert_eq!(pick(&mut seen), ["a"]);
+            assert!(seen.retry("a"));
+        }
+        assert_eq!(pick(&mut seen), ["a"]);
+        assert!(!seen.retry("a"));
+        // l'autre qualité du même épisode prend le relais
+        assert_eq!(pick(&mut seen), ["b"]);
+        FeedSeen::remember(&mut seen.episodes, "série s02e05".into());
+        assert!(pick(&mut seen).is_empty());
+        // mémoire d'une version précédente : lue sans erreur
+        let old: FeedSeen = serde_json::from_str(r#"{"initialized":true,"ids":["a"],"episodes":[]}"#).unwrap();
+        assert!(old.failures.is_empty());
     }
 
     #[test]

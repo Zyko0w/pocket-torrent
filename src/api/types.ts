@@ -30,6 +30,8 @@ export interface Delivery {
   expiresAt: number | null
   /** Les fichiers en ligne peuvent être supprimés depuis Pocket Torrent. */
   deletable?: boolean
+  /** Copies laissées en ligne par des envois interrompus. */
+  leftovers?: { links: DeliveryLink[] }[]
 }
 
 /** Statistiques cumulées (octets). `since` : début du décompte en ms, 0 si rien compté. */
