@@ -150,6 +150,7 @@ pub(super) async fn create_session(
     options.blocklist_url = local_blocklist(settings, data_dir, network).await;
     options.webseed_reqwest_client = Some(network.webseed_client(options.webseeds_https_only));
     options.reqwest_client = Some(network.http.clone());
+    options.local_tracker_reqwest_client = Some(network.local_tracker_client());
     Session::new_with_opts(settings.download_dir.clone(), options)
         .await
         .context("impossible de démarrer le moteur torrent")

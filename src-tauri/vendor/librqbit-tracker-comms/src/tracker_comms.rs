@@ -34,6 +34,50 @@ pub fn set_https_trackers_only(enabled: bool) {
     HTTPS_ONLY.store(enabled, std::sync::atomic::Ordering::Relaxed);
 }
 
+/// Pocket Torrent : clients HTTP des annonces. Les trackers viennent du .torrent ou du magnet, donc
+/// d'un inconnu : sans précaution, l'un d'eux ferait appeler n'importe quelle page de la box ou d'un
+/// appareil du réseau local (« /reboot.cgi »), directement ou par redirection. Même protection que
+/// libtorrent (`ssrf_mitigation`).
+#[derive(Clone)]
+pub struct TrackerClients {
+    /// N'atteint qu'Internet : adresses locales retirées après résolution, redirections contrôlées.
+    pub public: reqwest::Client,
+    /// Pour un tracker du réseau local, sur « /announce » seulement. Ne suit aucune redirection.
+    pub local: reqwest::Client,
+}
+
+/// Adresse écrite de ce PC ou du réseau local. Un nom public qui y mène est arrêté par
+/// `TrackerClients::public`.
+fn is_local(url: &Url) -> bool {
+    let v4 = |ip: std::net::Ipv4Addr| {
+        ip.is_loopback()
+            || ip.is_private()
+            || ip.is_link_local()
+            || ip.is_unspecified()
+            || ip.is_broadcast()
+            || (ip.octets()[0] == 100 && (ip.octets()[1] & 0xC0) == 64)
+    };
+    match url.host() {
+        Some(url::Host::Domain(name)) => {
+            let name = name.trim_end_matches('.').to_ascii_lowercase();
+            // un nom sans point ne se résout que sur le réseau local
+            !name.contains('.')
+                || [".localhost", ".local", ".lan", ".home.arpa"]
+                    .iter()
+                    .any(|end| name.ends_with(end))
+        }
+        Some(url::Host::Ipv4(ip)) => v4(ip),
+        Some(url::Host::Ipv6(ip)) => {
+            ip.is_loopback()
+                || ip.is_unspecified()
+                || (ip.segments()[0] & 0xFE00) == 0xFC00
+                || (ip.segments()[0] & 0xFFC0) == 0xFE80
+                || ip.to_ipv4_mapped().is_some_and(v4)
+        }
+        None => true,
+    }
+}
+
 pub struct TrackerComms {
     info_hash: Id20,
     peer_id: Id20,
@@ -43,7 +87,7 @@ pub struct TrackerComms {
     // This MUST be set as trackers don't work with 0 port.
     /// Relu à chaque annonce : le port externe UPnP peut arriver après le démarrage.
     announce_port: std::sync::Arc<std::sync::atomic::AtomicU16>,
-    reqwest_client: reqwest::Client,
+    clients: TrackerClients,
     key: u32,
     /// Pocket Torrent : état de chaque tracker, retiré du registre quand ce flux s'arrête.
     status: crate::status::StatusOwner,
@@ -193,7 +237,7 @@ impl TrackerComms {
         stats: Box<dyn TorrentStatsProvider>,
         force_interval: Option<Duration>,
         announce_port: std::sync::Arc<std::sync::atomic::AtomicU16>,
-        reqwest_client: reqwest::Client,
+        clients: TrackerClients,
         udp_client: UdpTrackerClient,
     ) -> Option<BoxStream<'static, SocketAddr>> {
         let https_only = HTTPS_ONLY.load(std::sync::atomic::Ordering::Relaxed);
@@ -253,7 +297,7 @@ impl TrackerComms {
                 force_tracker_interval: force_interval,
                 tx,
                 announce_port,
-                reqwest_client,
+                clients,
                 key: rand::random(),
                 status,
             });
@@ -465,7 +509,14 @@ impl TrackerComms {
         }
         url.set_query(Some(&queries));
 
-        let mut response: reqwest::Response = self.reqwest_client.get(url).send().await?;
+        let client = if !is_local(&url) {
+            &self.clients.public
+        } else if matches!(url.path(), "/announce" | "/announce.php") {
+            &self.clients.local
+        } else {
+            bail!("adresse du réseau local refusée : seul « /announce » y est permis");
+        };
+        let mut response: reqwest::Response = client.get(url).send().await?;
         if !response.status().is_success() {
             anyhow::bail!("tracker responded with {:?}", response.status());
         }
@@ -694,6 +745,17 @@ mod tests {
         Url::parse(&format!("http://{addr}/announce")).unwrap()
     }
 
+    fn clients() -> TrackerClients {
+        let local = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .unwrap();
+        TrackerClients {
+            public: reqwest::Client::new(),
+            local,
+        }
+    }
+
     fn comms(info_hash: Id20) -> (TrackerComms, tokio::sync::mpsc::Receiver<SocketAddr>) {
         let (tx, rx) = tokio::sync::mpsc::channel(16);
         let comms = TrackerComms {
@@ -703,7 +765,7 @@ mod tests {
             force_tracker_interval: None,
             tx,
             announce_port: Arc::new(std::sync::atomic::AtomicU16::new(6881)),
-            reqwest_client: reqwest::Client::new(),
+            clients: clients(),
             key: 0,
             status: crate::status::StatusOwner::new(info_hash),
         };
@@ -777,7 +839,7 @@ mod tests {
             Box::new(()),
             None,
             Arc::new(std::sync::atomic::AtomicU16::new(6881)),
-            reqwest::Client::new(),
+            clients(),
             udp,
         )
         .unwrap();
@@ -834,13 +896,63 @@ mod tests {
             Box::new(()),
             None,
             Arc::new(std::sync::atomic::AtomicU16::new(6881)),
-            reqwest::Client::new(),
+            clients(),
             udp,
         );
         assert!(stream.is_some());
         // types inconnus affichés « ignoré », dans la même limite (pas des milliers d'entrées)
         let shown = crate::status::tracker_statuses(&hash).len();
         assert!(shown > 0 && shown <= MAX_TRACKERS_PER_TORRENT, "{shown}");
+    }
+
+    /// Faux appareil du réseau local : note les adresses demandées. `answer` : sa réponse.
+    async fn local_device(answer: String) -> (SocketAddr, Arc<parking_lot::Mutex<Vec<String>>>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let seen = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let log = seen.clone();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                let mut request = [0u8; 4096];
+                let n = socket.read(&mut request).await.unwrap_or(0);
+                let text = String::from_utf8_lossy(&request[..n]).into_owned();
+                log.lock()
+                    .push(text.lines().next().unwrap_or_default().to_owned());
+                let _ = socket.write_all(answer.as_bytes()).await;
+            }
+        });
+        (addr, seen)
+    }
+
+    /// Un magnet piégé ne doit pas faire appeler une page quelconque de la box ou d'un autre
+    /// appareil (« /reboot.cgi »), ni directement, ni par la redirection d'un tracker.
+    #[tokio::test]
+    async fn trackers_cannot_command_devices_of_the_local_network() {
+        let ok = "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nd8:intervali1800e5:peers0:e";
+        let (device, seen) = local_device(ok.to_owned()).await;
+        let (comms, _rx) = comms(Id20::new([11; 20]));
+        for target in [
+            format!("http://{device}/reboot.cgi?confirm=1"),
+            format!("http://localhost:{}/apply.cgi/announce", device.port()),
+            format!("http://[::ffff:127.0.0.1]:{}/reboot.cgi", device.port()),
+            format!("http://{device}/announce/../reboot.cgi"),
+            format!("http://2130706433:{}/reboot.cgi", device.port()),
+        ] {
+            let url = Url::parse(&target).unwrap();
+            let _ = comms.tracker_one_request_http(&url, None).await;
+        }
+        let (tracker, _) = local_device(format!(
+            "HTTP/1.1 302 Found\r\nLocation: http://{device}/reboot.cgi?confirm=1\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+        ))
+        .await;
+        let url = Url::parse(&format!("http://{tracker}/announce")).unwrap();
+        let _ = comms.tracker_one_request_http(&url, None).await;
+        assert!(seen.lock().is_empty(), "{:?}", seen.lock());
+
+        // un vrai tracker de ce réseau reste utilisable
+        let url = Url::parse(&format!("http://{device}/announce")).unwrap();
+        comms.tracker_one_request_http(&url, None).await.unwrap();
+        assert_eq!(seen.lock().len(), 1);
     }
 
     #[tokio::test]

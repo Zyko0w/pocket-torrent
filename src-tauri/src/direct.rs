@@ -108,6 +108,14 @@ impl Network {
             .expect("client HTTP")
     }
 
+    /// Même sortie que [`Network::http`], sans suivre de redirection : trackers du réseau local.
+    pub fn local_tracker_client(&self) -> reqwest::Client {
+        http_client_builder(self.local_ip, self.offline, self.proxy.as_deref(), self.resolver.clone())
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("client HTTP")
+    }
+
     /// Client limité à Internet : mêmes protections que les sources web (adresses locales retirées
     /// après résolution, redirections contrôlées), pour les liens venus d'un tiers (flux RSS).
     pub fn public_client(&self) -> reqwest::Client {

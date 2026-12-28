@@ -16,10 +16,12 @@ const MAX_IMPORT_BYTES: u64 = 512 * 1024 * 1024;
 /// Lien d'une liste importée : magnet ou adresse web seulement. Une liste peut venir de
 /// n'importe qui ; un chemin de fichier y serait ouvert par l'appli, et un chemin réseau
 /// (« \\serveur\partage\x.torrent ») ferait envoyer par Windows l'empreinte du mot de passe
-/// de la session au serveur désigné (connexion SMB automatique).
+/// de la session au serveur désigné (connexion SMB automatique). De même, une adresse du réseau
+/// local ferait appeler une page de la box : elle doit être collée à la main.
 fn importable_link(link: &str) -> bool {
     let link = link.trim();
-    link.get(..7).is_some_and(|p| p.eq_ignore_ascii_case("magnet:")) || direct::is_http_url(link)
+    link.get(..7).is_some_and(|p| p.eq_ignore_ascii_case("magnet:"))
+        || direct::is_http_url(link) && !direct::is_local_link(link)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -215,7 +217,9 @@ impl Manager {
                 }
             }
             (None, Some(link)) if importable_link(link) => (link.clone(), add::magnet_hash(link)),
-            (None, Some(_)) => return Outcome::Failed(anyhow!("lien refusé (magnet ou http(s) seulement)")),
+            (None, Some(_)) => {
+                return Outcome::Failed(anyhow!("lien refusé (magnet ou http(s) seulement, hors réseau local)"));
+            }
             (None, None) => return Outcome::Ignored,
         };
         if hash.as_deref().is_some_and(|h| self.is_listed(h)) {
@@ -259,7 +263,7 @@ impl Manager {
             return Outcome::Skipped;
         }
         if !importable_link(&direct.link) {
-            return Outcome::Failed(anyhow!("lien refusé (http(s) seulement)"));
+            return Outcome::Failed(anyhow!("lien refusé (http(s) seulement, hors réseau local)"));
         }
         let options = AddOptions {
             category: local_category(settings, direct.category.as_ref()),
@@ -330,6 +334,9 @@ mod tests {
             r"C:\Users\moi\Documents\secret.torrent",
             "file://attaquant.example/partage/x.torrent",
             "ftp://attaquant.example/x.torrent",
+            "http://192.168.1.1/reboot.cgi?confirm=1",
+            "http://localhost:8080/x.torrent",
+            "http://[::1]/x.torrent",
             "",
         ] {
             assert!(!importable_link(link), "{link}");

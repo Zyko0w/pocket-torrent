@@ -70,7 +70,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use tokio_util::sync::{CancellationToken, DropGuard};
 use tracing::{Instrument, debug, debug_span, error, info, trace, warn};
-use tracker_comms::{TrackerComms, UdpTrackerClient};
+use tracker_comms::{TrackerClients, TrackerComms, UdpTrackerClient};
 
 mod adjust;
 
@@ -167,6 +167,7 @@ pub struct Session {
     pub(crate) webseeds_https_only: bool,
     pub(crate) webseeds_allow_local_network: bool,
     webseed_reqwest_client: Option<reqwest::Client>,
+    tracker_clients: TrackerClients,
     /// Redirections UPnP / NAT-PMP ouvertes, retirées de la box par `stop`.
     port_mappings: Arc<librqbit_upnp::ActiveMappings>,
     client_name_and_version: String,
@@ -606,6 +607,10 @@ pub struct SessionOptions {
     /// web sont désactivées, sauf si `webseeds_allow_local_network` (tests) : le client de la
     /// session sert alors.
     pub webseed_reqwest_client: Option<reqwest::Client>,
+
+    /// Client HTTP des trackers du réseau local : comme `reqwest_client`, sans suivre de
+    /// redirection. Les autres trackers passent par `webseed_reqwest_client`.
+    pub local_tracker_reqwest_client: Option<reqwest::Client>,
 }
 
 impl Default for SessionOptions {
@@ -641,6 +646,7 @@ impl Default for SessionOptions {
             client_name_and_version: None,
             reqwest_client: None,
             webseed_reqwest_client: None,
+            local_tracker_reqwest_client: None,
         }
     }
 }
@@ -681,6 +687,17 @@ struct InternalAddResult {
 }
 
 impl Session {
+    /// Client d'un .torrent distant. Une adresse du réseau local a été écrite par l'utilisateur ;
+    /// un site public, lui, ne doit pas pouvoir y rediriger.
+    fn client_for(&self, url: &str) -> &reqwest::Client {
+        use crate::torrent_state::live::webseed::is_allowed_webseed;
+        let public = url::Url::parse(url).is_ok_and(|url| is_allowed_webseed(&url, false, false));
+        self.webseed_reqwest_client
+            .as_ref()
+            .filter(|_| public)
+            .unwrap_or(&self.reqwest_client)
+    }
+
     /// Client HTTP des sources web, voir `SessionOptions::webseed_reqwest_client`.
     pub(crate) fn webseed_client(&self) -> Option<&reqwest::Client> {
         self.webseed_reqwest_client.as_ref().or(self
@@ -968,6 +985,16 @@ impl Session {
                 )),
                 listen_addr: listen_result.as_ref().map(|l| l.addr),
                 default_storage_factory: opts.default_storage_factory,
+                tracker_clients: TrackerClients {
+                    public: opts
+                        .webseed_reqwest_client
+                        .clone()
+                        .unwrap_or_else(|| reqwest_client.clone()),
+                    local: opts
+                        .local_tracker_reqwest_client
+                        .take()
+                        .unwrap_or_else(|| reqwest_client.clone()),
+                },
                 reqwest_client,
                 connector: stream_connector,
                 root_span: opts.root_span,
@@ -1426,7 +1453,7 @@ impl Session {
                         AddTorrent::Url(url)
                             if url.starts_with("http://") || url.starts_with("https://") =>
                         {
-                            torrent_from_url(&self.reqwest_client, &url).await?
+                            torrent_from_url(self.client_for(&url), &url).await?
                         }
                         AddTorrent::Url(url) => {
                             bail!(
@@ -1909,7 +1936,7 @@ impl Session {
             Box::new(tracker_rx_stats),
             force_tracker_interval,
             self.announce_port.clone(),
-            self.reqwest_client.clone(),
+            self.tracker_clients.clone(),
             self.udp_tracker_client.clone(),
         );
 

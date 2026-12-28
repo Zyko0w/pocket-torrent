@@ -41,7 +41,7 @@ Tous ces tests tournent aussi dans la CI.
 
 ## Risques acceptés
 
-- Un magnet ou un .torrent **ajouté volontairement** peut contenir un tracker ou un pair du réseau local : comme dans tous les clients, l'appli le contacte (requête d'annonce, poignée de main BitTorrent).
+- Un magnet ou un .torrent **ajouté volontairement** peut contenir un tracker ou un pair du réseau local : l'appli le contacte (requête d'annonce, poignée de main BitTorrent). Depuis le 28/12/2026, un tracker HTTP local n'est joint que sur `/announce` ou `/announce.php`, sans redirection : avant, un magnet piégé pouvait faire appeler n'importe quelle page de la box.
 - UPnP : les correctifs n'ont été essayés que contre un faux appareil. À revérifier une fois sur la vraie box (dans `src-tauri/vendor/librqbit-upnp` : `cargo test --lib -- --ignored probe_forwarder_finds_allowed_port`).
 
 ## Optimisation et refactoring (même journée)
