@@ -858,6 +858,10 @@ impl TorrentStateLive {
         // It should be impossible to make a fatal error after pausing.
         g.fatal_errors_tx.take();
 
+        // Pocket Torrent : sans cela, ce qui est arrivé depuis la dernière écriture (16 Mo au
+        // plus) est à retélécharger si l'application s'arrête ou change de réseau.
+        g.try_flush_bitv(&self.shared, false);
+
         let piece_tracker = g
             .pieces
             .take()

@@ -167,6 +167,10 @@ Copiée le 23/09/2026 : la redirection de port échouait toujours sur la Freebox
 
 Pilote officiel (download.wireguard.com, signé WireGuard LLC), seulement la dll amd64. Empreinte SHA-256 vérifiée par `tunnel/src/service.rs` avant installation.
 
+### Avancement noté à la pause
+
+`torrent_state/live/mod.rs`, `pause()` : le champ de bits est écrit tout de suite. Avant, jusqu'à 16 Mo reçus étaient à retélécharger après un arrêt.
+
 ## Style
 
 `vendor/rustfmt.toml` (vide) : les crates vendorisées gardent le style rustfmt par défaut au lieu d'hériter de `src-tauri/rustfmt.toml` ; `cargo fmt` ne produit donc pas de diff massif avec l'amont. Conversions numériques de l'audit (`try_from` au lieu de `as` dans `chunk_tracker`, `choker`, `mse`, `webseed`) : sans changement de comportement.

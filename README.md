@@ -58,6 +58,10 @@ Windows 10 ou 11, 64 bits. Les mises à jour sont signées, proposées au démar
 
 Pour désinstaller : *Paramètres Windows › Applications*. Tes fichiers téléchargés sont conservés.
 
+### Sur Android
+
+Une application à part, en Kotlin, avec le même moteur Rust : magnets et fichiers `.torrent`, choix des fichiers, téléchargement écran éteint. Wi-Fi seulement par défaut, et une option pour ne rien laisser passer sans VPN. Android 8 ou plus. Installation et mises à jour par [Pocket Launcher](https://github.com/Zyko0w/pocket-tools).
+
 ## Sécurité
 
 Le projet a passé un audit et un test d'intrusion complets : voir [`docs/`](docs) et [`pentest/`](pentest).
@@ -103,6 +107,7 @@ npm install
 npm run tauri dev      # lance l'application en développement
 npm run tauri build    # produit l'installateur
 npm test               # tests de l'interface
+cd android && ./gradlew assembleRelease   # application Android (SDK, NDK et cible Rust aarch64-linux-android)
 ```
 
 Prérequis : [Rust](https://rustup.rs) et les Microsoft C++ Build Tools.

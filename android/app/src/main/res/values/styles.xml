@@ -1,0 +1,7 @@
+<resources>
+    <color name="brand">#8B5CF6</color>
+    <style name="App" parent="android:Theme.DeviceDefault">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+</resources>

@@ -1,0 +1,56 @@
+[package]
+name = "pocket-torrent-android"
+description = "Moteur de Pocket Torrent pour Android et pont JNI"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.95"
+publish = false
+
+[lib]
+name = "pockettorrent"
+crate-type = ["cdylib", "rlib"]
+
+[lints.clippy]
+unwrap_used = "warn"
+expect_used = "warn"
+
+[dependencies]
+jni = { version = "0.22", default-features = false }
+anyhow = "1"
+bytes = "1"
+librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls"] }
+librqbit-core = { version = "9.1.0", default-features = false }
+librqbit-dualstack-sockets = "0.7"
+parking_lot = "0.12"
+percent-encoding = "2"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "stream", "socks"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "time", "sync"] }
+tracing = "0.1"
+url = "2"
+webpki-root-certs = "1"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "io-util"] }
+
+[workspace]
+
+# Mêmes copies corrigées que la version Windows : voir src-tauri/vendor/PATCHES.md.
+[patch.crates-io]
+librqbit = { path = "../../src-tauri/vendor/librqbit" }
+librqbit-dualstack-sockets = { path = "../../src-tauri/vendor/librqbit-dualstack-sockets" }
+librqbit-tracker-comms = { path = "../../src-tauri/vendor/librqbit-tracker-comms" }
+librqbit-dht = { path = "../../src-tauri/vendor/librqbit-dht" }
+librqbit-core = { path = "../../src-tauri/vendor/librqbit-core" }
+librqbit-bencode = { path = "../../src-tauri/vendor/librqbit-bencode" }
+librqbit-peer-protocol = { path = "../../src-tauri/vendor/librqbit-peer-protocol" }
+librqbit-upnp = { path = "../../src-tauri/vendor/librqbit-upnp" }
+librqbit-utp = { path = "../../src-tauri/vendor/librqbit-utp" }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+strip = true

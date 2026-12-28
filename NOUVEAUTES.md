@@ -2,6 +2,11 @@
 
 La section de la version courante est affichée dans l'application au moment de la mise à jour.
 
+## À venir
+
+- Pocket Torrent sur Android : même moteur, magnets et fichiers `.torrent`, téléchargement écran éteint, Wi-Fi seulement par défaut.
+- Correctif : une pause ou un arrêt pouvait faire retélécharger jusqu'à 16 Mo déjà reçus. Tout est maintenant noté.
+
 ## 0.6.1
 
 - Le code et les versions sont réunis dans un seul dépôt GitHub : les prochaines mises à jour viendront de là.

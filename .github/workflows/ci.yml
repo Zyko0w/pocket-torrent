@@ -148,11 +148,49 @@ jobs:
         working-directory: src-tauri
         run: cargo audit
 
+  # L'application Android, sans clé : la publication la signe.
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87 # stable
+        with:
+          toolchain: stable
+          components: clippy, rustfmt
+          targets: aarch64-linux-android
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          workspaces: android/rust
+      - name: Moteur, dont un vrai transfert et des torrents piégés
+        working-directory: android/rust
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets --locked -- -D warnings
+          cargo test --locked
+      - name: Tests et APK
+        working-directory: android
+        run: |
+          ./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/PocketTorrent.apk"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: PocketTorrent-Android
+          path: ${{ runner.temp }}/PocketTorrent.apk
+          if-no-files-found: error
+
   # Nouveau numéro de version sur `main` : l'installateur, construit sans la clé ni droit d'écriture.
   # Des centaines de dépendances s'exécutent ici ; aucune ne doit pouvoir signer ou publier.
   installateur:
     name: Installateur
-    needs: test
+    needs: [test, android]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: windows-latest
     timeout-minutes: 90
@@ -212,7 +250,7 @@ jobs:
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: PocketTorrent-Windows
+          pattern: PocketTorrent-*
           path: recu
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -229,6 +267,9 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_CERT: ${{ vars.ANDROID_CERT }}
 
       - name: Publier
         run: bash .github/publier.sh publier recu
