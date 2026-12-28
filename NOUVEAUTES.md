@@ -5,7 +5,16 @@ La section de la version courante est affichée dans l'application au moment de 
 ## À venir
 
 - Pocket Torrent sur Android : même moteur, magnets et fichiers `.torrent`, téléchargement écran éteint, Wi-Fi seulement par défaut.
-- Correctif : une pause ou un arrêt pouvait faire retélécharger jusqu'à 16 Mo déjà reçus. Tout est maintenant noté.
+
+## 0.7.0
+
+- Sécurité : un lien magnet ou un fichier .torrent piégé ne peut plus atteindre ta box ni ton réseau local.
+- Les fichiers téléchargés sont marqués « venus d'Internet » : Windows et Office les vérifient avant de les ouvrir.
+- Étiquettes sur les torrents, avec un filtre dans la liste.
+- Renommer un fichier sans arrêter le partage, ajouter ou retirer des trackers.
+- Limites de ratio et de durée propres à chaque torrent, téléchargement dans l'ordre, super-partage.
+- Correctifs : une pause ou un arrêt pouvait faire retélécharger jusqu'à 16 Mo, et la limite de ratio repartait de zéro après un redémarrage.
+- Correctifs : reprises, flux RSS et envois en ligne plus fiables.
 
 ## 0.6.1
 
