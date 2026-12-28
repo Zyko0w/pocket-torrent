@@ -62,6 +62,45 @@ pub async fn set_job_limit(state: State<'_, AppState>, id: String, limit_kbps: u
 }
 
 #[tauri::command]
+pub async fn set_job_tags(state: State<'_, AppState>, id: String, tags: Vec<String>) -> CommandResult<()> {
+    state.manager.set_tags(&id, &tags).map_err(message)
+}
+
+#[tauri::command]
+pub async fn set_job_seeding(
+    state: State<'_, AppState>,
+    id: String,
+    seeding: Option<SeedingSettings>,
+) -> CommandResult<()> {
+    state.manager.set_seeding(&id, seeding).map_err(message)
+}
+
+#[tauri::command]
+pub async fn set_job_modes(
+    state: State<'_, AppState>,
+    id: String,
+    sequential: bool,
+    super_seeding: bool,
+) -> CommandResult<()> {
+    state.manager.set_modes(&id, sequential, super_seeding).map_err(message)
+}
+
+#[tauri::command]
+pub async fn rename_job_file(state: State<'_, AppState>, id: String, index: usize, name: String) -> CommandResult<()> {
+    state.manager.rename_file(&id, index, &name).await.map_err(message)
+}
+
+#[tauri::command]
+pub async fn add_job_trackers(state: State<'_, AppState>, id: String, trackers: String) -> CommandResult<()> {
+    state.manager.add_trackers(&id, &trackers).await.map_err(message)
+}
+
+#[tauri::command]
+pub async fn remove_job_tracker(state: State<'_, AppState>, id: String, url: String) -> CommandResult<()> {
+    state.manager.remove_tracker(&id, &url).await.map_err(message)
+}
+
+#[tauri::command]
 pub async fn delete_job(
     state: State<'_, AppState>,
     id: String,

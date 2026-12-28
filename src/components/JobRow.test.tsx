@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { invoke } from '@tauri-apps/api/core'
 import { save } from '@tauri-apps/plugin-dialog'
 import { describe, expect, it, vi } from 'vitest'
@@ -50,6 +50,43 @@ describe('JobRow', () => {
     expect(screen.getByText(/a détecté : Virus:DOS\/EICAR_Test_File/)).toBeTruthy()
     renderRow(makeJob({ ...done, id: 't:d', scan: { state: 'unavailable' } }))
     expect(screen.getByText(/Analyse Microsoft Defender impossible/)).toBeTruthy()
+  })
+
+  it('étiquettes : affichées et modifiées depuis le menu', async () => {
+    renderRow(makeJob({ id: 't:abc', tags: ['film'] }))
+    expect(screen.getByText('#film')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Plus d’actions' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: /Étiquettes/ }))
+    fireEvent.change(screen.getByLabelText(/Étiquettes/), { target: { value: 'film, à voir , ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Appliquer' }))
+    expect(invoke).toHaveBeenCalledWith('set_job_tags', { id: 't:abc', tags: ['film', 'à voir'] })
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Appliquer' })).toBeNull())
+  })
+
+  it('limites de partage : propres au torrent, ou celles des réglages', async () => {
+    renderRow(makeJob({ id: 't:abc', status: 'seeding' }))
+    const open = () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Plus d’actions' }))
+      fireEvent.click(screen.getByRole('menuitem', { name: /Limites de partage/ }))
+    }
+    open()
+    fireEvent.click(screen.getByRole('button', { name: 'Appliquer' }))
+    expect(invoke).toHaveBeenCalledWith('set_job_seeding', { id: 't:abc', seeding: null })
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Appliquer' })).toBeNull())
+    open()
+    fireEvent.click(screen.getByRole('checkbox', { name: /Limites propres/ }))
+    fireEvent.change(screen.getByLabelText(/Ratio max/), { target: { value: '1.5' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Appliquer' }))
+    expect(invoke).toHaveBeenCalledWith('set_job_seeding', { id: 't:abc', seeding: { ratioLimit: 1.5, timeLimitMinutes: 0 } })
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Appliquer' })).toBeNull())
+  })
+
+  it('super-partage et ordre des pièces : l’un ne change pas l’autre', () => {
+    renderRow(makeJob({ id: 't:abc', sequential: true }))
+    fireEvent.click(screen.getByRole('button', { name: 'Plus d’actions' }))
+    expect(screen.getByRole('menuitemradio', { name: /dans l’ordre/ }).getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /Super-partage/ }))
+    expect(invoke).toHaveBeenCalledWith('set_job_modes', { id: 't:abc', sequential: true, superSeeding: true })
   })
 
   it('le menu explique l’effet de la priorité (file et débit)', () => {

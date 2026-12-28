@@ -5,12 +5,13 @@ pub mod stats;
 mod streaming;
 pub mod utils;
 
-use std::collections::HashSet;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, HashSet};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::Weak;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use anyhow::Context;
@@ -187,7 +188,15 @@ pub struct ManagedTorrentShared {
     pub id: TorrentId,
     pub info_hash: Id20,
     pub(crate) spawner: BlockingSpawner,
-    pub trackers: HashSet<url::Url>,
+    /// Pocket Torrent : modifiable en cours de route (trackers ajoutés à la main).
+    pub(crate) trackers: RwLock<HashSet<url::Url>>,
+    /// Pocket Torrent : fichiers renommés par l'utilisateur, chemin relatif sur le disque par
+    /// numéro de fichier. Le nom du .torrent, lui, ne change pas (il compte dans l'empreinte).
+    pub(crate) file_names: RwLock<BTreeMap<usize, PathBuf>>,
+    /// Pocket Torrent : pièces demandées dans l'ordre au lieu des plus rares d'abord.
+    pub(crate) sequential: AtomicBool,
+    /// Pocket Torrent : super-partage (BEP 16) demandé, voir `live::super_seeding`.
+    pub(crate) super_seeding: AtomicBool,
     pub peer_id: Id20,
     pub span: tracing::Span,
     pub(crate) options: ManagedTorrentOptions,
@@ -204,6 +213,32 @@ pub struct ManagedTorrentShared {
 impl ManagedTorrentShared {
     pub(crate) fn client_name_and_version(&self) -> &str {
         &self.client_name_and_version
+    }
+
+    /// Trackers du torrent, sans ordre particulier.
+    pub fn trackers(&self) -> Vec<url::Url> {
+        self.trackers.read().iter().cloned().collect()
+    }
+
+    /// Fichiers renommés : chemin relatif sur le disque, par numéro de fichier.
+    pub fn file_names(&self) -> BTreeMap<usize, PathBuf> {
+        self.file_names.read().clone()
+    }
+
+    /// Chemin relatif du fichier sur le disque : le nouveau nom s'il a été renommé.
+    pub fn file_name<'a>(&self, file_id: usize, original: &'a Path) -> Cow<'a, Path> {
+        match self.file_names.read().get(&file_id) {
+            Some(renamed) => Cow::Owned(renamed.clone()),
+            None => Cow::Borrowed(original),
+        }
+    }
+
+    pub fn is_sequential(&self) -> bool {
+        self.sequential.load(Ordering::Relaxed)
+    }
+
+    pub fn is_super_seeding(&self) -> bool {
+        self.super_seeding.load(Ordering::Relaxed)
     }
 }
 

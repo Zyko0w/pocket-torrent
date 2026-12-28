@@ -103,8 +103,77 @@ pub(super) fn explain_add_error(err: anyhow::Error, binding: &Binding) -> anyhow
     err
 }
 
+/// Ce qu'un torrent retiré puis rajouté doit garder et que son .torrent ne contient pas :
+/// trackers ajoutés et fichiers renommés.
+fn kept_options(torrent: &ManagedTorrent) -> AddTorrentOptions {
+    AddTorrentOptions {
+        trackers: Some(torrent.shared().trackers().iter().map(|t| t.to_string()).collect()),
+        file_names: torrent.shared().file_names(),
+        ..Default::default()
+    }
+}
+
+/// Trackers inscrits dans le .torrent (ou dans le magnet d'origine).
+fn torrent_trackers(torrent: &ManagedTorrent) -> HashSet<url::Url> {
+    let bytes = torrent.with_metadata(|meta| meta.torrent_bytes.clone()).unwrap_or_default();
+    let Ok(parsed) = librqbit::torrent_from_bytes(&bytes) else { return HashSet::new() };
+    parsed.iter_announce().filter_map(|url| url::Url::parse(std::str::from_utf8(url.as_ref()).ok()?).ok()).collect()
+}
+
 impl Engine {
     // ---------------------------------------------------------------- actions
+
+    /// Trackers ajoutés à la main à ce torrent, triés.
+    pub fn added_trackers(&self, hash: &str) -> anyhow::Result<Vec<String>> {
+        let torrent = self.handle(hash)?;
+        let original = torrent_trackers(&torrent);
+        let mut added: Vec<String> =
+            torrent.shared().trackers().iter().filter(|t| !original.contains(t)).map(|t| t.to_string()).collect();
+        added.sort();
+        Ok(added)
+    }
+
+    /// Ajoute des trackers ; le torrent annonce tout de suite s'il tourne.
+    pub async fn add_trackers(&self, hash: &str, trackers: &[String]) -> anyhow::Result<()> {
+        let torrent = self.handle(hash)?;
+        // les pairs d'un torrent privé ne viennent que de son tracker : en ajouter un autre ferait
+        // sortir ses échanges du site, motif d'exclusion
+        if torrent.with_metadata(|m| m.info.info().private).unwrap_or(false) {
+            bail!("Torrent privé : seuls les trackers de son site sont permis.");
+        }
+        let mut all: HashSet<url::Url> = torrent.shared().trackers().into_iter().collect();
+        let before = all.len();
+        all.extend(trackers.iter().filter_map(|t| url::Url::parse(t).ok()));
+        if all.len() == before {
+            bail!("Aucun nouveau tracker : colle leurs adresses, une par ligne.");
+        }
+        if all.len() > librqbit_tracker_comms::MAX_TRACKERS_PER_TORRENT {
+            bail!("Ce torrent a déjà trop de trackers.");
+        }
+        self.session().set_trackers(&torrent, all).await
+    }
+
+    /// Retire un tracker ajouté à la main ; ceux du .torrent restent.
+    pub async fn remove_tracker(&self, hash: &str, url: &str) -> anyhow::Result<()> {
+        if !self.added_trackers(hash)?.iter().any(|t| t == url) {
+            bail!("Ce tracker fait partie du torrent : il ne peut pas être retiré.");
+        }
+        let torrent = self.handle(hash)?;
+        let kept = torrent.shared().trackers().into_iter().filter(|t| t.as_str() != url).collect();
+        self.session().set_trackers(&torrent, kept).await
+    }
+
+    /// Renomme un fichier sur le disque, dans son sous-dossier (voir `Session::rename_file`).
+    pub async fn rename_file(&self, hash: &str, index: usize, name: &str) -> anyhow::Result<()> {
+        self.session().rename_file(&self.handle(hash)?, index, name).await
+    }
+
+    /// Téléchargement dans l'ordre et super-partage (BEP 16).
+    pub async fn set_modes(&self, hash: &str, sequential: bool, super_seeding: bool) -> anyhow::Result<()> {
+        let torrent = self.handle(hash)?;
+        self.session().set_sequential(&torrent, sequential);
+        self.session().set_super_seeding(&torrent, super_seeding).await
+    }
 
     /// Récupère le nom et la liste des fichiers sans lancer le téléchargement.
     pub async fn preview(&self, link: &str) -> anyhow::Result<Preview> {
@@ -251,6 +320,7 @@ impl Engine {
         let only_files = torrent.only_files();
         let output_folder = torrent.output_folder().to_path_buf();
         let paused = torrent.is_paused();
+        let kept = kept_options(&torrent);
         let id = TorrentIdOrHash::parse(hash).map_err(|_| anyhow!("Torrent inconnu."))?;
         self.session().delete(id, false).await?;
         self.session()
@@ -261,7 +331,7 @@ impl Engine {
                     only_files,
                     output_folder: Some(output_folder.to_string_lossy().into_owned()),
                     overwrite: true,
-                    ..Default::default()
+                    ..kept
                 }),
             )
             .await
@@ -285,8 +355,10 @@ impl Engine {
         let torrent = self.handle(hash)?;
         let bytes = torrent.with_metadata(|meta| meta.torrent_bytes.clone())?;
         let rels: Vec<PathBuf> = torrent.with_metadata(|meta| {
-            meta.file_infos.iter().filter(|f| !f.attrs.padding).map(|f| f.relative_filename.clone()).collect()
+            let files = meta.file_infos.iter().enumerate().filter(|(_, f)| !f.attrs.padding);
+            files.map(|(index, f)| torrent.shared().file_name(index, &f.relative_filename).into_owned()).collect()
         })?;
+        let kept = kept_options(&torrent);
         let only_files = torrent.only_files();
         let old = torrent.output_folder().to_path_buf();
         // dossier propre au torrent (plusieurs fichiers) gardé tel quel à l'arrivée
@@ -322,7 +394,7 @@ impl Engine {
                     only_files,
                     output_folder: Some(folder.to_string_lossy().into_owned()),
                     overwrite: true,
-                    ..Default::default()
+                    ..kept
                 }),
             )
             .await

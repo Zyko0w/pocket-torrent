@@ -41,6 +41,18 @@ export function FilesPanel ({ jobId }: { jobId: string }) {
     }
   }
 
+  const rename = async (index: number, name: string) => {
+    try {
+      await api.renameFile(jobId, index, name)
+      await load()
+      toast('Fichier renommé')
+      return true
+    } catch (err) {
+      toast(errorMessage(err))
+      return false
+    }
+  }
+
   const apply = async () => {
     setSaving(true)
     try {
@@ -65,7 +77,7 @@ export function FilesPanel ({ jobId }: { jobId: string }) {
 
   return (
     <div className='panel'>
-      <FilePicker files={files} selected={selected} onChange={(next) => { setSelected(next); setDirty(true) }} showProgress onReorder={reorder} />
+      <FilePicker files={files} selected={selected} onChange={(next) => { setSelected(next); setDirty(true) }} showProgress onReorder={reorder} onRename={rename} />
       {error && <p className='field-error' role='alert'>{error}</p>}
       {dirty && (
         <div className='panel-actions'>

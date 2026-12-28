@@ -67,6 +67,9 @@ pub struct Settings {
     /// Analyse chaque téléchargement terminé avec Microsoft Defender (§10.4). Rapport
     /// seulement : ne supprime ni ne met jamais en quarantaine automatiquement.
     pub scan_downloads: bool,
+    /// Marque les fichiers téléchargés comme venus d'Internet (voir `origin`), pour que Windows
+    /// les vérifie à l'ouverture.
+    pub mark_downloads: bool,
     /// Cherche une nouvelle version au démarrage (GitHub Releases) et la propose, sans
     /// jamais l'installer d'office. Seule connexion de l'appli qui ne concerne pas un transfert.
     pub check_updates: bool,
@@ -122,6 +125,7 @@ impl Default for Settings {
             close_to_tray: true,
             prevent_sleep: true,
             scan_downloads: false,
+            mark_downloads: true,
             check_updates: true,
             link_handler_asked: false,
             offer_clipboard_magnets: true,

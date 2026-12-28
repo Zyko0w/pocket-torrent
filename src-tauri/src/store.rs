@@ -8,7 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
-use crate::settings::UploadHost;
+use crate::settings::{SeedingSettings, UploadHost};
 
 /// Lecture d'un fichier JSON abîmé : valeurs par défaut, remplacées par chaque valeur
 /// enregistrée qui reste valide (champ par champ ; pour une liste, élément par élément).
@@ -150,6 +150,9 @@ pub enum Hold {
 #[serde(rename_all = "camelCase", default)]
 pub struct Common {
     pub category: Option<String>,
+    /// Étiquettes libres (voir `clean_tags`), en plus de la catégorie.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     pub priority: Priority,
     pub dest: Dest,
     pub added_at: u64,
@@ -187,6 +190,29 @@ impl Common {
     pub fn new(category: Option<String>, priority: Priority, dest: Dest) -> Self {
         Self { category, priority, dest, added_at: now_ms(), ..Default::default() }
     }
+}
+
+const MAX_TAGS: usize = 10;
+const MAX_TAG_CHARS: usize = 30;
+
+/// Étiquettes nettoyées : espaces réduits, vides et doublons (sans tenir compte des majuscules)
+/// retirés.
+pub fn clean_tags(tags: &[String]) -> Result<Vec<String>, String> {
+    let mut clean: Vec<String> = Vec::new();
+    for tag in tags {
+        let visible: String = tag.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+        let tag = visible.split_whitespace().collect::<Vec<_>>().join(" ");
+        if tag.chars().count() > MAX_TAG_CHARS {
+            return Err(format!("Étiquette trop longue ({MAX_TAG_CHARS} caractères au plus)."));
+        }
+        if !tag.is_empty() && !clean.iter().any(|t| t.to_lowercase() == tag.to_lowercase()) {
+            clean.push(tag);
+        }
+    }
+    if clean.len() > MAX_TAGS {
+        return Err(format!("{MAX_TAGS} étiquettes au plus."));
+    }
+    Ok(clean)
 }
 
 /// Envoi en ligne lancé à la demande, avec ses propres choix.
@@ -316,6 +342,20 @@ pub struct TorrentEntry {
     pub file_priorities: Option<Vec<usize>>,
     /// Vitesse de réception maximale choisie pour ce torrent, en Ko/s (0 = aucune limite propre).
     pub limit_kbps: u32,
+    /// Limites de partage propres à ce torrent ; absentes : celles des réglages.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub seeding: Option<SeedingSettings>,
+    /// Octets envoyés depuis l'ajout. Le moteur recompte à partir de zéro à chaque pause ou
+    /// redémarrage ; `uploaded_seen` : sa dernière valeur déjà comptée ici.
+    pub uploaded_bytes: u64,
+    #[serde(skip)]
+    pub uploaded_seen: u64,
+    /// Pièces téléchargées dans l'ordre (réappliqué au moteur par la boucle).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub sequential: bool,
+    /// Super-partage (BEP 16) une fois terminé (réappliqué au moteur par la boucle).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub super_seeding: bool,
     /// Fichier .torrent local d'où vient ce torrent (absent pour un magnet ou un lien http),
     /// proposé à la suppression avec le téléchargement.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -330,6 +370,31 @@ pub struct TorrentEntry {
     /// sont : ces fichiers d'origine ne sont jamais effacés par l'appli (suppression, envoi en ligne).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub created: bool,
+}
+
+impl TorrentEntry {
+    /// Ajoute au total ce que le moteur a envoyé depuis la dernière fois ; vrai s'il a changé.
+    pub fn count_uploaded(&mut self, engine_total: u64) -> bool {
+        // compteur reparti de zéro (pause, redémarrage du moteur)
+        let new = engine_total.checked_sub(self.uploaded_seen).unwrap_or(engine_total);
+        self.uploaded_seen = engine_total;
+        self.uploaded_bytes = self.uploaded_bytes.saturating_add(new);
+        new > 0
+    }
+
+    /// Ratio ou durée de partage atteints (`general` : limites des réglages, 0 = illimité).
+    pub fn seeding_limit_reached(&self, general: SeedingSettings, now: u64) -> bool {
+        let limits = self.seeding.unwrap_or(general);
+        let ratio = limits.ratio_limit > 0.0
+            && self.wanted_bytes > 0
+            && self.uploaded_bytes as f64 / self.wanted_bytes as f64 >= limits.ratio_limit;
+        let time = limits.time_limit_minutes > 0
+            && self
+                .common
+                .finished_at
+                .is_some_and(|at| now.saturating_sub(at) >= u64::from(limits.time_limit_minutes) * 60_000);
+        ratio || time
+    }
 }
 
 /// Magnet en attente de ses métadonnées.
@@ -409,6 +474,54 @@ impl StoreData {
 
     pub fn pending_mut(&mut self, id: &str) -> Option<&mut PendingTorrent> {
         self.pending.iter_mut().find(|p| p.id == id)
+    }
+}
+
+#[cfg(test)]
+mod entry_tests {
+    use super::{Common, SeedingSettings, TorrentEntry, clean_tags};
+
+    #[test]
+    fn uploads_add_up_across_pauses_and_restarts() {
+        let mut entry = TorrentEntry::default();
+        for engine_total in [100, 250, 250, 0, 40, 10] {
+            entry.count_uploaded(engine_total);
+        }
+        assert_eq!(entry.uploaded_bytes, 250 + 40 + 10);
+        // relu au démarrage suivant : le total reste, le compteur du moteur repart de zéro
+        let saved = serde_json::to_string(&entry).unwrap();
+        let mut entry: TorrentEntry = serde_json::from_str(&saved).unwrap();
+        assert!(entry.count_uploaded(5));
+        assert_eq!(entry.uploaded_bytes, 305);
+        assert!(!entry.count_uploaded(5), "rien de nouveau");
+    }
+
+    #[test]
+    fn a_torrent_can_have_its_own_seeding_limits() {
+        let limits = |ratio_limit, time_limit_minutes| SeedingSettings { ratio_limit, time_limit_minutes };
+        let mut entry = TorrentEntry {
+            wanted_bytes: 100,
+            uploaded_bytes: 150,
+            common: Common { finished_at: Some(0), ..Default::default() },
+            ..Default::default()
+        };
+        assert!(!entry.seeding_limit_reached(limits(0.0, 0), u64::MAX), "0 : illimité");
+        assert!(entry.seeding_limit_reached(limits(1.5, 0), 0));
+        assert!(entry.seeding_limit_reached(limits(0.0, 10), 600_000));
+        assert!(!entry.seeding_limit_reached(limits(0.0, 10), 599_999));
+        entry.seeding = Some(limits(0.0, 0));
+        assert!(!entry.seeding_limit_reached(limits(1.0, 1), u64::MAX), "illimité pour ce torrent");
+        entry.seeding = Some(limits(1.2, 0));
+        assert!(entry.seeding_limit_reached(limits(0.0, 0), 0), "limite propre sans limite générale");
+    }
+
+    #[test]
+    fn tags_are_cleaned() {
+        let tags = |list: &[&str]| clean_tags(&list.iter().map(|t| (*t).to_owned()).collect::<Vec<_>>());
+        assert_eq!(tags(&["  À   voir ", "", "à voir", "4K\n"]).unwrap(), ["À voir", "4K"]);
+        assert!(tags(&["x".repeat(31).as_str()]).is_err());
+        let many: Vec<String> = (0..11).map(|n| n.to_string()).collect();
+        assert!(clean_tags(&many).is_err());
     }
 }
 

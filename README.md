@@ -23,7 +23,7 @@
 
 ### Tout se télécharge ici
 
-Liens magnet, fichiers `.torrent` et liens directs, avec reprise. Choisis les fichiers, les priorités et les limites de vitesse, même en cours de route.
+Liens magnet, fichiers `.torrent` et liens directs, avec reprise. Choisis les fichiers, les priorités et les limites de vitesse, même en cours de route. Range avec des catégories et des étiquettes, renomme les fichiers sans interrompre le partage, ajoute des trackers.
 
 ### Le VPN déjà dedans
 
@@ -47,7 +47,7 @@ Crée un torrent depuis un fichier ou un dossier, ou mets-le en ligne sur storag
 
 ### Prudent par défaut
 
-Échanges chiffrés, DNS chiffré, fichiers dangereux signalés, analyse Microsoft Defender et liste de blocage d'IP en option.
+Échanges chiffrés, DNS chiffré, fichiers dangereux signalés, téléchargements marqués « venus d'Internet » pour que Windows les vérifie, analyse Microsoft Defender et liste de blocage d'IP en option.
 
 ## Installer
 
@@ -83,7 +83,7 @@ Pocket Torrent n'établit que les connexions suivantes :
 <summary><b>Moteur et protocoles</b></summary>
 <br>
 
-Basé sur [librqbit](https://github.com/ikatson/rqbit) (Rust), étendu pour Pocket Torrent : DHT, PEX, trackers HTTP et UDP, µTP, sources web (BEP 19), extension Fast (BEP 6), partage partiel (BEP 21), priorité des pairs (BEP 40), DHT sécurisée (BEP 42), perçage de NAT (BEP 55), UPnP et NAT-PMP.
+Basé sur [librqbit](https://github.com/ikatson/rqbit) (Rust), étendu pour Pocket Torrent : DHT, PEX, trackers HTTP et UDP, µTP, sources web (BEP 19), extension Fast (BEP 6), super-partage (BEP 16), partage partiel (BEP 21), priorité des pairs (BEP 40), DHT sécurisée (BEP 42), perçage de NAT (BEP 55), UPnP et NAT-PMP.
 
 </details>
 

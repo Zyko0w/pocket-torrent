@@ -262,34 +262,30 @@ impl Manager {
         }
     }
 
-    /// Arrête le partage d'un torrent terminé qui dépasse le ratio ou la durée fixés dans les
-    /// réglages (0 = illimité) : utile sur les trackers privés, pour respecter un ratio minimum
+    /// Arrête le partage d'un torrent terminé qui dépasse le ratio ou la durée fixés pour lui ou
+    /// dans les réglages (0 = illimité), sauf relancé à la main ensuite (`forced`) : utile sur
+    /// les trackers privés, pour respecter un ratio minimum
     /// sans pour autant partager indéfiniment.
     pub(super) async fn check_seeding_limits(self: &Arc<Self>, views: &[TorrentView]) {
         let seeding = self.settings.read().seeding;
-        if seeding.ratio_limit <= 0.0 && seeding.time_limit_minutes == 0 {
-            return;
-        }
         let now = now_ms();
-        let time_limit_ms = u64::from(seeding.time_limit_minutes) * 60_000;
         let hits: Vec<(String, String)> = {
             let data = self.data.lock();
             views
                 .iter()
                 .filter(|view| view.finished)
+                // déjà arrêté : ni pause ni notification
+                .filter(|view| view.state == EngineState::Live)
                 .filter_map(|view| {
                     let entry = data.torrents.get(&view.info_hash)?;
                     // un torrent gardé sur le PC puis envoyé à la demande continue à partager normalement
                     let online_only = entry.common.dest == Dest::StorageTo && entry.common.delivery.is_some();
-                    if entry.common.hold.is_some() || online_only {
+                    if entry.common.hold.is_some() || entry.common.forced || online_only {
                         return None;
                     }
-                    let ratio_hit = seeding.ratio_limit > 0.0
-                        && view.wanted_bytes > 0
-                        && view.uploaded_bytes as f64 / view.wanted_bytes as f64 >= seeding.ratio_limit;
-                    let time_hit = seeding.time_limit_minutes > 0
-                        && entry.common.finished_at.is_some_and(|at| now.saturating_sub(at) >= time_limit_ms);
-                    (ratio_hit || time_hit).then(|| (view.info_hash.clone(), entry.name.clone().unwrap_or_default()))
+                    entry
+                        .seeding_limit_reached(seeding, now)
+                        .then(|| (view.info_hash.clone(), entry.name.clone().unwrap_or_default()))
                 })
                 .collect()
         };

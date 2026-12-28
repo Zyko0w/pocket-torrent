@@ -47,6 +47,7 @@
     "intervalMinutes": 15
   },
   "scanDownloads": false,
+  "markDownloads": true,
   "schedule": {
     "days": [
       0,

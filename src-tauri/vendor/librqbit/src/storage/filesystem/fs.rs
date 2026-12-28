@@ -128,9 +128,10 @@ impl TorrentStorage for FilesystemStorage {
         metadata: &TorrentMetadata,
     ) -> anyhow::Result<()> {
         let mut files = Vec::<OpenedFile>::new();
-        for file_details in metadata.file_infos.iter() {
+        for (file_id, file_details) in metadata.file_infos.iter().enumerate() {
             let mut full_path = self.output_folder.clone();
-            let relative_path = &file_details.relative_filename;
+            // Pocket Torrent : nom choisi par l'utilisateur si le fichier a été renommé
+            let relative_path = shared.file_name(file_id, &file_details.relative_filename);
             // Pocket Torrent : un fichier du torrent ne peut jamais sortir du dossier de téléchargement
             // (lecteur « D: », racine « \ », « .. »…), même si la vérification des noms évoluait.
             if !relative_path
@@ -139,7 +140,7 @@ impl TorrentStorage for FilesystemStorage {
             {
                 anyhow::bail!("chemin de fichier dangereux dans le torrent : {relative_path:?}");
             }
-            full_path.push(relative_path);
+            full_path.push(&relative_path);
 
             if file_details.attrs.padding {
                 files.push(OpenedFile::new_dummy());

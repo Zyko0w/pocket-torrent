@@ -43,6 +43,21 @@ struct ExportedTorrent {
     priority: Priority,
     only_files: Option<Vec<usize>>,
     finished: bool,
+    /// Absents des listes exportées par une version sans ces réglages.
+    #[serde(default)]
+    extras: ExportedExtras,
+}
+
+/// Réglages propres à un torrent.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct ExportedExtras {
+    tags: Vec<String>,
+    seeding: Option<SeedingSettings>,
+    sequential: bool,
+    super_seeding: bool,
+    /// Trackers ajoutés à la main (les autres sont dans le .torrent).
+    trackers: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -111,6 +126,13 @@ impl Manager {
                 priority: entry.common.priority,
                 only_files,
                 finished: entry.common.finished_at.is_some(),
+                extras: ExportedExtras {
+                    tags: entry.common.tags.clone(),
+                    seeding: entry.seeding,
+                    sequential: entry.sequential,
+                    super_seeding: entry.super_seeding,
+                    trackers: self.engine.added_trackers(hash).unwrap_or_default(),
+                },
             });
         }
         for pending in &data.pending {
@@ -124,6 +146,7 @@ impl Manager {
                 priority: pending.common.priority,
                 only_files: pending.only_files.clone(),
                 finished: false,
+                extras: ExportedExtras { tags: pending.common.tags.clone(), ..Default::default() },
             });
         }
         let directs: Vec<ExportedDirect> = data
@@ -204,7 +227,30 @@ impl Manager {
             only_files: torrent.only_files.clone(),
             ..Default::default()
         };
-        self.add_link(&link, &options, settings).await.into()
+        if let Err(err) = self.add_link(&link, &options, settings).await {
+            return Outcome::Failed(err);
+        }
+        if let Some(hash) = hash {
+            self.import_extras(&hash, &torrent.extras).await;
+        }
+        Outcome::Added
+    }
+
+    /// Réglages propres au torrent, vérifiés comme s'ils étaient saisis : la liste peut venir de
+    /// n'importe qui. Un réglage refusé est ignoré, le torrent reste ajouté.
+    async fn import_extras(&self, hash: &str, extras: &ExportedExtras) {
+        if let Some(entry) = self.data.lock().torrents.get_mut(hash) {
+            entry.common.tags = clean_tags(&extras.tags).unwrap_or_default();
+            entry.seeding = extras.seeding.filter(|limits| super::actions::check_seeding(*limits).is_ok());
+            entry.sequential = extras.sequential;
+            entry.super_seeding = extras.super_seeding;
+        }
+        if !extras.trackers.is_empty() {
+            let id = JobKey::Torrent(hash.to_owned()).id();
+            if let Err(err) = self.add_trackers(&id, &extras.trackers.join("\n")).await {
+                tracing::warn!("import : trackers de {hash} ignorés : {err:#}");
+            }
+        }
     }
 
     /// Un lien direct de la liste, s'il n'est pas déjà en cours ici.
@@ -307,6 +353,7 @@ mod tests {
                 priority: Priority::High,
                 only_files: Some(vec![0, 2]),
                 finished: true,
+                extras: ExportedExtras { tags: vec!["À voir".into()], ..Default::default() },
             }],
             directs: vec![ExportedDirect {
                 link: "https://x/y.iso".into(),
@@ -319,6 +366,11 @@ mod tests {
         let back: ListFile = serde_json::from_str(&text).unwrap();
         assert_eq!(back.torrents[0].only_files, Some(vec![0, 2]));
         assert_eq!(BASE64.decode(back.torrents[0].torrent.as_ref().unwrap()).unwrap(), b"d4:infodee");
+        assert_eq!(back.torrents[0].extras.tags, ["À voir"]);
         assert_eq!(back.directs[0].priority, Priority::Low);
+        // liste exportée par une version sans ces réglages
+        let mut old = serde_json::to_value(&file).unwrap();
+        old["torrents"][0].as_object_mut().unwrap().remove("extras");
+        assert!(serde_json::from_value::<ListFile>(old).unwrap().torrents[0].extras.tags.is_empty());
     }
 }

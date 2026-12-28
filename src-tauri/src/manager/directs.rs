@@ -106,6 +106,7 @@ impl Manager {
                 };
                 tracing::info!("téléchargement direct terminé : {name}");
                 self.notify(Notify::Done, "Téléchargement terminé", &name);
+                self.mark_origin(vec![path.clone()]).await;
                 self.maybe_scan(JobKey::Direct(id.to_owned()), name.clone(), path.clone());
                 if dest == Dest::StorageTo {
                     self.start_delivery(JobKey::Direct(id.to_owned()));

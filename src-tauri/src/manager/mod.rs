@@ -18,10 +18,10 @@ use crate::direct::{self, Download, DownloadError, Progress};
 use crate::engine::{Binding, Engine, EngineState, FileView, PeerView, Preview, TorrentView};
 use crate::hosts::{self, Host, Hosted};
 use crate::secrets::{self, Secret};
-use crate::settings::{GameAction, GameModeSwitch, Settings, SpeedLimits, UploadHost, VpnMode};
+use crate::settings::{GameAction, GameModeSwitch, SeedingSettings, Settings, SpeedLimits, UploadHost, VpnMode};
 use crate::store::{
     Common, Delivery, DeliveryState, Dest, DirectEntry, Hold, Link, OnlineCopy, PendingTorrent, Priority, Scan,
-    SendOptions, StoreData, TorrentEntry, now_ms,
+    SendOptions, StoreData, TorrentEntry, clean_tags, now_ms,
 };
 use crate::system::{self, ProcessWatcher};
 use crate::{dns, netif};

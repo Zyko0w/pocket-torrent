@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ArrowDown, ArrowUp, WarningCircle } from '@phosphor-icons/react'
+import { ArrowDown, ArrowUp, PencilSimple, WarningCircle } from '@phosphor-icons/react'
 import type { TorrentFile } from '../api'
 import { formatSize, percent, plural } from '../format'
 
@@ -17,10 +17,23 @@ interface FilePickerProps {
    * par priorité (le moteur le fait). Seulement pour un torrent déjà ajouté et en téléchargement.
    */
   onReorder?: (index: number, up: boolean) => void
+  /** Renomme le fichier sur le disque ; vrai si c'est fait. Seulement pour un torrent déjà ajouté. */
+  onRename?: (index: number, name: string) => Promise<boolean>
 }
 
-export function FilePicker ({ files, selected, onChange, showProgress = false, onReorder }: FilePickerProps) {
+const nameOf = (path: string) => path.slice(path.lastIndexOf('/') + 1)
+
+export function FilePicker ({ files, selected, onChange, showProgress = false, onReorder, onRename }: FilePickerProps) {
   const [shown, setShown] = useState(PAGE)
+  const [renaming, setRenaming] = useState<{ index: number; name: string } | null>(null)
+  const [saving, setSaving] = useState(false)
+
+  const submitRename = async () => {
+    if (!renaming || !onRename) return
+    setSaving(true)
+    if (await onRename(renaming.index, renaming.name)) setRenaming(null)
+    setSaving(false)
+  }
   const total = files.filter((f) => selected.has(f.index)).reduce((sum, f) => sum + f.length, 0)
   const all = files.length > 0 && selected.size === files.length
 
@@ -62,6 +75,14 @@ export function FilePicker ({ files, selected, onChange, showProgress = false, o
                 {showProgress && file.included && `${Math.floor(percent(file.progressBytes, file.length) * 100)} % · `}
                 {formatSize(file.length)}
               </span>
+              {onRename && (
+                <button
+                  type='button' className='icon-btn' title='Renommer' aria-label={`Renommer ${file.path}`}
+                  onClick={(e) => { e.preventDefault(); setRenaming({ index: file.index, name: nameOf(file.path) }) }}
+                >
+                  <PencilSimple size={16} />
+                </button>
+              )}
               {onReorder && (
                 <>
                   <button
@@ -81,6 +102,17 @@ export function FilePicker ({ files, selected, onChange, showProgress = false, o
                 </>
               )}
             </label>
+            {renaming?.index === file.index && (
+              <form className='input-row rename-row' onSubmit={(e) => { e.preventDefault(); submitRename() }}>
+                <input
+                  className='input' aria-label='Nouveau nom du fichier' value={renaming.name} autoFocus maxLength={180}
+                  onChange={(e) => setRenaming({ index: file.index, name: e.target.value })}
+                  onKeyDown={(e) => { if (e.key === 'Escape') setRenaming(null) }}
+                />
+                <button type='submit' className='btn btn-primary btn-sm' disabled={saving || !renaming.name.trim()}>Renommer</button>
+                <button type='button' className='btn btn-ghost btn-sm' onClick={() => setRenaming(null)}>Annuler</button>
+              </form>
+            )}
             {file.danger && <p className='field-error' style={{ marginTop: 2, marginLeft: 26 }}>{file.danger}</p>}
           </li>
         ))}

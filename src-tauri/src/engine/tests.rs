@@ -399,6 +399,104 @@ mod sandbox_tests {
         engine.stop().await;
     }
 
+    fn paths(engine: &Engine, hash: &str) -> Vec<String> {
+        let mut paths: Vec<String> = engine.files(hash).unwrap().into_iter().map(|f| f.path).collect();
+        paths.sort();
+        paths
+    }
+
+    /// Fichier renommé pendant le partage : le torrent reste complet, et le nom tient après un
+    /// redémarrage du moteur, une revérification, un déplacement, puis à la suppression.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn renamed_file_keeps_its_name_everywhere() {
+        let sandbox = Sandbox::new();
+        let engine = sandbox.engine().await;
+        let base = sandbox.root.join("telechargements");
+        let hash = finished_pack(&engine, &base).await;
+        let folder = base.join("Série S01");
+        let index = engine.files(&hash).unwrap().iter().find(|f| f.path.ends_with("e01.srt")).unwrap().index;
+
+        engine.rename_file(&hash, index, "Épisode 1.srt").await.expect("fichier ouvert par le moteur");
+        let renamed = folder.join("Sous-titres").join("Épisode 1.srt");
+        assert_eq!(std::fs::read(&renamed).unwrap(), vec![2u8; 5_000]);
+        assert!(!folder.join("Sous-titres").join("e01.srt").exists());
+        let expected = ["Sous-titres/Épisode 1.srt", "e01.mkv"];
+        assert_eq!(paths(&engine, &hash), expected);
+        let sent: Vec<PathBuf> = engine.selected_file_paths(&hash).unwrap().into_iter().map(|(_, p, _)| p).collect();
+        assert!(sent.contains(&renamed), "envoi en ligne et analyse : le fichier renommé");
+
+        // refusés : nom déjà pris (même avec d'autres majuscules), autre dossier, chemin
+        std::fs::write(folder.join("Sous-titres").join("autre.srt"), b"garder").unwrap();
+        for bad in ["AUTRE.srt", "../dehors.srt", "a/b.srt", "C:\\x.srt", "..", ""] {
+            assert!(engine.rename_file(&hash, index, bad).await.is_err(), "{bad}");
+        }
+        assert_eq!(std::fs::read(folder.join("Sous-titres").join("autre.srt")).unwrap(), b"garder");
+        std::fs::remove_file(folder.join("Sous-titres").join("autre.srt")).unwrap();
+
+        // redémarrage du moteur
+        engine.stop().await;
+        drop(engine);
+        let engine = sandbox.engine().await;
+        assert!(wait_finished(&engine, &hash).await.finished, "complet après redémarrage");
+        assert_eq!(paths(&engine, &hash), expected);
+        assert!(!folder.join("Sous-titres").join("e01.srt").exists(), "pas de fichier vide à l'ancien nom");
+
+        engine.recheck(&hash).await.unwrap();
+        assert!(wait_finished(&engine, &hash).await.finished, "complet après revérification");
+        let finale = sandbox.root.join("Séries");
+        let moved = engine.relocate(&hash, &base, &finale, true).await.unwrap();
+        assert!(wait_finished(&engine, &hash).await.finished, "complet après déplacement");
+        assert_eq!(paths(&engine, &hash), expected);
+        assert!(moved.join("Sous-titres").join("Épisode 1.srt").exists());
+
+        engine.delete(&hash, true).await.unwrap();
+        assert!(!moved.exists(), "fichier renommé effacé avec les autres");
+        engine.stop().await;
+    }
+
+    /// Trackers ajoutés : gardés après un redémarrage, retirables, contrairement à ceux du
+    /// .torrent ; refusés pour un torrent privé.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn trackers_can_be_added_and_removed() {
+        let sandbox = Sandbox::new();
+        let engine = sandbox.engine().await;
+        let file = sandbox.root.join("film.mkv");
+        std::fs::write(&file, vec![5u8; 100_000]).unwrap();
+        let own = "https://origine.example/announce".to_owned();
+        let added = "https://ajoute.example/announce".to_owned();
+        let created = engine.build_torrent(&file, vec![own.clone()], false).await.unwrap();
+        engine.seed_created(&created).await.unwrap();
+        let hash = created.hash.clone();
+        assert!(wait_finished(&engine, &hash).await.finished);
+
+        engine.add_trackers(&hash, std::slice::from_ref(&added)).await.unwrap();
+        assert!(engine.add_trackers(&hash, std::slice::from_ref(&added)).await.is_err(), "déjà là");
+        let state = wait_finished(&engine, &hash).await;
+        assert_eq!(state.state, EngineState::Live, "toujours en partage");
+        let removable = |engine: &Engine| -> Vec<String> {
+            engine.trackers(&hash).unwrap().into_iter().filter(|t| t.removable).map(|t| t.url).collect()
+        };
+        assert_eq!(removable(&engine), std::slice::from_ref(&added));
+        assert!(engine.remove_tracker(&hash, &own).await.is_err(), "celui du .torrent reste");
+
+        engine.stop().await;
+        drop(engine);
+        let engine = sandbox.engine().await;
+        wait_finished(&engine, &hash).await;
+        assert_eq!(removable(&engine), std::slice::from_ref(&added), "gardé au redémarrage");
+        engine.recheck(&hash).await.unwrap();
+        wait_finished(&engine, &hash).await;
+        assert_eq!(removable(&engine), std::slice::from_ref(&added), "gardé à la revérification");
+        engine.remove_tracker(&hash, &added).await.unwrap();
+        assert!(removable(&engine).is_empty());
+
+        std::fs::write(sandbox.root.join("prive.mkv"), vec![6u8; 100_000]).unwrap();
+        let private = engine.build_torrent(&sandbox.root.join("prive.mkv"), vec![own], true).await.unwrap();
+        engine.seed_created(&private).await.unwrap();
+        assert!(engine.add_trackers(&private.hash, &[added]).await.is_err(), "torrent privé");
+        engine.stop().await;
+    }
+
     /// Revérification d'un torrent à plusieurs fichiers dont un est abîmé et un autre effacé :
     /// seules les pièces touchées sont à retélécharger (pièces à cheval sur deux fichiers comprises).
     #[tokio::test(flavor = "multi_thread")]

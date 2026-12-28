@@ -2,7 +2,7 @@
 import { invoke } from '@tauri-apps/api/core'
 import type {
   AddOptions, AddReport, CreateOptions, CreatedView, FeedStatus, GameModeSwitch, Job, NetworkAdapter, Overview, Peer, PerfSnapshot, PieceMap,
-  Preview, Priority, SecretsInput, SendOptions, Settings, SettingsView, SpeedHistory, TorrentFile, Tracker,
+  Preview, Priority, SecretsInput, SeedingLimits, SendOptions, Settings, SettingsView, SpeedHistory, TorrentFile, Tracker,
   TrafficStats, TunnelInfo
 } from './types'
 import type { UploadHost } from '../uploadHosts'
@@ -21,6 +21,15 @@ export const api = {
   resumeAll: () => invoke<number>('resume_all'),
   setPriority: (id: string, priority: Priority) => invoke<void>('set_job_priority', { id, priority }),
   setLimit: (id: string, limitKbps: number) => invoke<void>('set_job_limit', { id, limitKbps }),
+  setTags: (id: string, tags: string[]) => invoke<void>('set_job_tags', { id, tags }),
+  /** `null` : limites de partage des réglages. */
+  setSeeding: (id: string, seeding: SeedingLimits | null) => invoke<void>('set_job_seeding', { id, seeding }),
+  setModes: (id: string, sequential: boolean, superSeeding: boolean) =>
+    invoke<void>('set_job_modes', { id, sequential, superSeeding }),
+  renameFile: (id: string, index: number, name: string) => invoke<void>('rename_job_file', { id, index, name }),
+  /** Trackers séparés par des espaces ou des retours à la ligne. */
+  addTrackers: (id: string, trackers: string) => invoke<void>('add_job_trackers', { id, trackers }),
+  removeTracker: (id: string, url: string) => invoke<void>('remove_job_tracker', { id, url }),
   remove: (id: string, deleteFiles: boolean, deleteOnline: boolean, deleteSource: boolean) =>
     invoke<void>('delete_job', { id, deleteFiles, deleteOnline, deleteSource }),
   clearFinished: () => invoke<number>('clear_finished'),

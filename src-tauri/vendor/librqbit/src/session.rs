@@ -1,6 +1,6 @@
 use std::{
     borrow::Cow,
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     io::Read,
     net::SocketAddr,
     path::{Component, Path, PathBuf},
@@ -71,6 +71,8 @@ use tokio::sync::Notify;
 use tokio_util::sync::{CancellationToken, DropGuard};
 use tracing::{Instrument, debug, debug_span, error, info, trace, warn};
 use tracker_comms::{TrackerComms, UdpTrackerClient};
+
+mod adjust;
 
 pub const SUPPORTED_SCHEMES: [&str; 3] = ["http:", "https:", "magnet:"];
 
@@ -334,6 +336,10 @@ pub struct AddTorrentOptions {
 
     // Custom trackers
     pub trackers: Option<Vec<String>>,
+
+    /// Pocket Torrent : fichiers renommés (chemin relatif sur le disque, par numéro de fichier).
+    #[serde(default)]
+    pub file_names: BTreeMap<usize, PathBuf>,
 
     /// Pocket Torrent : compteur incrémenté à chaque adresse de pair reçue (DHT, trackers, pairs
     /// fournis) pendant la recherche des métadonnées d'un magnet, pour l'afficher.
@@ -1648,7 +1654,10 @@ impl Session {
                 id,
                 span,
                 info_hash,
-                trackers: trackers.into_iter().collect(),
+                trackers: RwLock::new(trackers.into_iter().collect()),
+                file_names: RwLock::new(opts.file_names),
+                sequential: Default::default(),
+                super_seeding: Default::default(),
                 spawner: self.spawner.clone(),
                 peer_id: self.peer_id,
                 storage_factory,
@@ -1797,7 +1806,7 @@ impl Session {
             (Err(e), true) => return Err(e).context("torrent deleted, but could not delete files"),
             (Ok(storage), true) => {
                 debug!("will delete files");
-                remove_files_and_dirs(&metadata.file_infos, &storage);
+                remove_files_and_dirs(&metadata.file_infos, removed.shared(), &storage);
                 if removed.shared().options.output_folder != self.output_folder
                     && let Err(e) = storage.remove_directory_if_empty(Path::new(""))
                 {
@@ -1825,7 +1834,7 @@ impl Session {
         let is_private = t.with_metadata(|m| m.info.info().private).unwrap_or(false);
         // Pocket Torrent : la liste gardée par le torrent n'a plus d'ordre ; celui du .torrent
         // compte pour un torrent privé (un tracker à la fois, les suivants en secours)
-        let mut trackers: Vec<url::Url> = t.shared().trackers.iter().cloned().collect();
+        let mut trackers: Vec<url::Url> = t.shared().trackers();
         if is_private {
             let torrent_bytes = t.with_metadata(|m| m.torrent_bytes.clone()).ok();
             order_like_torrent(&mut trackers, torrent_bytes);
@@ -2062,14 +2071,19 @@ pub(crate) struct ResolveMagnetResult {
     pub seen_peers: Vec<SocketAddr>,
 }
 
-fn remove_files_and_dirs(infos: &FileInfos, files: &dyn TorrentStorage) {
+fn remove_files_and_dirs(
+    infos: &FileInfos,
+    shared: &ManagedTorrentShared,
+    files: &dyn TorrentStorage,
+) {
     let mut all_dirs = HashSet::new();
     for (id, fi) in infos.iter().enumerate() {
         if fi.attrs.padding {
             continue;
         }
+        // renommé ou non, le fichier reste dans le même sous-dossier
         let mut fname = &*fi.relative_filename;
-        if let Err(e) = files.remove_file(id, fname) {
+        if let Err(e) = files.remove_file(id, &shared.file_name(id, fname)) {
             warn!(?fi.relative_filename, error=?e, "could not delete file");
         } else {
             debug!(?fi.relative_filename, "deleted the file")

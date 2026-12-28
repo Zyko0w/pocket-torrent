@@ -27,6 +27,7 @@ pub struct JobView {
     pub file_count: usize,
     pub selected_files: usize,
     pub category: Option<String>,
+    pub tags: Vec<String>,
     pub priority: Priority,
     pub dest: Dest,
     pub queue_position: Option<usize>,
@@ -34,6 +35,10 @@ pub struct JobView {
     pub finished_at: Option<u64>,
     pub delivery: Option<Delivery>,
     pub limit_kbps: u32,
+    /// Limites de partage propres à ce torrent (`None` : celles des réglages).
+    pub seeding: Option<SeedingSettings>,
+    pub sequential: bool,
+    pub super_seeding: bool,
     /// Le torrent est dans le moteur : fichiers et pairs consultables.
     pub in_engine: bool,
     /// Fichier .torrent local d'origine, s'il existe encore (proposé à la suppression).

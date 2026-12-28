@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { Broom, MagnifyingGlass, Pause, Play, Tray } from '@phosphor-icons/react'
 import { api, errorMessage, type Job, type Overview } from '../api'
 import { plural } from '../format'
-import { SORTS, loadSort, saveSort, searchJobs, sortJobs, type SortKey } from '../jobList'
+import { SORTS, loadSort, saveSort, searchJobs, sortJobs, tagsOf, withTag, type SortKey } from '../jobList'
 import { AddDialog, type AddRequest } from './AddDialog'
 import { CreateTorrentDialog } from './CreateTorrentDialog'
 import { Composer } from './Composer'
@@ -26,13 +26,17 @@ export function Downloads ({ view, overview, jobs, category, refresh, prefill, o
   const toast = useToast()
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState<SortKey>(loadSort)
+  const [tag, setTag] = useState('')
   const [choosing, setChoosing] = useState<AddRequest | null>(null)
   const [deleting, setDeleting] = useState<Job | null>(null)
   const [creating, setCreating] = useState(false)
 
   const categories = overview?.categories ?? []
   const categoryNames = useMemo(() => new Map(categories.map((c) => [c.id, c.name])), [categories])
-  const shown = sortJobs(searchJobs(jobs, query), sort)
+  const tags = tagsOf(jobs)
+  // étiquette retirée partout, ou absente de cette vue : le filtre ne doit pas tout cacher
+  const activeTag = tags.find((t) => t.toLowerCase() === tag.toLowerCase()) ?? ''
+  const shown = sortJobs(searchJobs(withTag(jobs, activeTag), query), sort)
   const changeSort = (key: SortKey) => { setSort(key); saveSort(key) }
   const categoryName = category ? categoryNames.get(category) : null
 
@@ -120,6 +124,12 @@ export function Downloads ({ view, overview, jobs, category, refresh, prefill, o
           />
         </label>
         <span className='spacer' />
+        {tags.length > 0 && (
+          <Select
+            compact ariaLabel='Filtrer par étiquette' value={activeTag} onChange={setTag}
+            options={[{ value: '', label: 'Toutes les étiquettes' }, ...tags.map((t) => ({ value: t, label: `#${t}` }))]}
+          />
+        )}
         <Select
           compact ariaLabel='Trier' value={sort} onChange={(v) => changeSort(v as SortKey)}
           options={SORTS.map((s) => ({ value: s.key, label: s.label }))}

@@ -62,6 +62,7 @@ export interface Job {
   fileCount: number
   selectedFiles: number
   category: string | null
+  tags: string[]
   priority: Priority
   dest: Dest
   queuePosition: number | null
@@ -69,6 +70,12 @@ export interface Job {
   finishedAt: number | null
   delivery: Delivery | null
   limitKbps: number
+  /** Limites de partage propres à ce torrent (`null` : celles des réglages). */
+  seeding: SeedingLimits | null
+  /** Pièces téléchargées dans l'ordre. */
+  sequential: boolean
+  /** Super-partage (BEP 16) une fois terminé. */
+  superSeeding: boolean
   inEngine: boolean
   /** Fichier .torrent local d'origine, s'il existe encore. */
   sourceFile: string | null
@@ -80,6 +87,9 @@ export interface Job {
   /** Torrent créé dans Pocket Torrent : ses fichiers (les originaux) ne sont jamais effacés. */
   created: boolean
 }
+
+/** 0 = illimité. */
+export interface SeedingLimits { ratioLimit: number; timeLimitMinutes: number }
 
 export type Scan =
   | { state: 'running' | 'clean' | 'unavailable' }
@@ -187,6 +197,8 @@ export interface Tracker {
   error: string | null
   lastSuccessAt: number | null
   nextAnnounceAt: number | null
+  /** Ajouté à la main : peut être retiré. */
+  removable: boolean
 }
 
 export interface Category { id: string; name: string; folder: string }
@@ -207,11 +219,12 @@ export interface Settings {
   uploadSlots: number
   diskMarginMb: number
   seedWhenDone: boolean
-  seeding: { ratioLimit: number; timeLimitMinutes: number }
+  seeding: SeedingLimits
   closeToTray: boolean
   offerClipboardMagnets: boolean
   preventSleep: boolean
   scanDownloads: boolean
+  markDownloads: boolean
   checkUpdates: boolean
   magnetPrevious: string | null
   torrentPrevious: string | null

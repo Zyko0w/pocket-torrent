@@ -10,7 +10,9 @@ import { Meta, ScanLine, figureOf, progressTone, statusOf } from './jobStatus'
 import { LimitForm } from './LimitForm'
 import { Menu } from './Menu'
 import { ProgressBar } from './ProgressBar'
+import { SeedingForm } from './SeedingForm'
 import { SendDialog } from './SendDialog'
+import { TagsForm } from './TagsForm'
 import { useToast } from './Toast'
 
 interface JobRowProps {
@@ -23,7 +25,7 @@ interface JobRowProps {
 export const JobRow = memo(function JobRow ({ job, categoryName, onDelete, onChanged }: JobRowProps) {
   const toast = useToast()
   const [detail, setDetail] = useState<Detail | null>(null)
-  const [limitOpen, setLimitOpen] = useState(false)
+  const [form, setForm] = useState<'limit' | 'tags' | 'seeding' | null>(null)
   const [sending, setSending] = useState(false)
   const [busy, setBusy] = useState(false)
   const status = statusOf(job)
@@ -44,17 +46,25 @@ export const JobRow = memo(function JobRow ({ job, categoryName, onDelete, onCha
   const shown = details.find((d) => d.id === detail) ? detail : null
   const toggleDetails = () => setDetail(shown ? null : details[0]?.id ?? null)
 
+  /** Vrai si l'action a réussi ; sinon l'erreur est affichée. */
   const run = async (action: () => Promise<unknown>, done?: string) => {
     setBusy(true)
     try {
       await action()
       if (done) toast(done)
       onChanged()
+      return true
     } catch (err) {
       toast(errorMessage(err))
+      return false
     } finally {
       setBusy(false)
     }
+  }
+
+  /** Formulaire de la ligne : refermé seulement si c'est enregistré, pour pouvoir corriger. */
+  const submit = async (action: () => Promise<unknown>, done: string) => {
+    if (await run(action, done)) setForm(null)
   }
 
   // envoi en ligne terminé : lien du dossier complet (collection) s'il y en a un, sinon du fichier
@@ -70,7 +80,7 @@ export const JobRow = memo(function JobRow ({ job, categoryName, onDelete, onCha
     const target = await save({ defaultPath: torrentFileName(name), filters: [{ name: 'Fichier torrent', extensions: ['torrent'] }] })
     if (target) await run(() => api.exportTorrentFile(job.id, target), 'Fichier .torrent enregistré')
   }
-  const menu = jobMenu(job, { run, openLimit: () => setLimitOpen(true), openSend: () => setSending(true), saveTorrentFile, onDelete })
+  const menu = jobMenu(job, { run, openLimit: () => setForm('limit'), openTags: () => setForm('tags'), openSeeding: () => setForm('seeding'), openSend: () => setSending(true), saveTorrentFile, onDelete })
   const figure = figureOf(job)
 
   return (
@@ -87,6 +97,7 @@ export const JobRow = memo(function JobRow ({ job, categoryName, onDelete, onCha
                 )
               : <h3 className='job-name selectable' title={name}>{name}</h3>}
             {categoryName && <span className='tag'>{categoryName}</span>}
+            {job.tags.map((tag) => <span key={tag} className='tag label-tag'>#{tag}</span>)}
             {job.priority !== 'normal' && !finished && <span className={`tag${job.priority === 'high' ? ' accent' : ''}`}>{PRIORITY_LABELS[job.priority]}</span>}
             {job.kind === 'http' && <span className='tag'>Direct</span>}
             {(job.dest === 'storageTo' || job.delivery?.state === 'done') && <span className='tag' title={job.delivery ? `Envoyé sur ${hostName}` : 'Envoyé en ligne une fois terminé'}><CloudArrowUp size={11} /> En ligne</span>}
@@ -149,12 +160,24 @@ export const JobRow = memo(function JobRow ({ job, categoryName, onDelete, onCha
       {job.warning && !job.error && <p className='job-alert tone-warning'><HardDrives size={16} /> {job.warning}</p>}
       <ScanLine job={job} />
       {sending && <SendDialog job={job} onClose={() => setSending(false)} onSent={onChanged} />}
-      {limitOpen && (
+      {form === 'tags' && (
+        <TagsForm
+          job={job} busy={busy} onClose={() => setForm(null)}
+          onApply={(tags) => submit(() => api.setTags(job.id, tags), 'Étiquettes enregistrées')}
+        />
+      )}
+      {form === 'seeding' && (
+        <SeedingForm
+          job={job} busy={busy} onClose={() => setForm(null)}
+          onApply={(seeding) => submit(() => api.setSeeding(job.id, seeding), 'Limites de partage enregistrées')}
+        />
+      )}
+      {form === 'limit' && (
         <LimitForm
           job={job}
           busy={busy}
-          onClose={() => setLimitOpen(false)}
-          onApply={(kbps) => run(() => api.setLimit(job.id, kbps), kbps ? `Limité à ${formatSpeed(kbps * 1024)}` : 'Limite retirée').then(() => setLimitOpen(false))}
+          onClose={() => setForm(null)}
+          onApply={(kbps) => submit(() => api.setLimit(job.id, kbps), kbps ? `Limité à ${formatSpeed(kbps * 1024)}` : 'Limite retirée')}
         />
       )}
       {shown && <JobDetails job={job} details={details} shown={shown} onSelect={setDetail} />}

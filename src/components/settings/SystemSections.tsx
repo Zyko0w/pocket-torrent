@@ -53,7 +53,7 @@ export function WindowsSection (props: WindowsSectionProps) {
     }
   }
   return (
-    <Section id='s-windows' reset={resetOf(props, ['closeToTray', 'offerClipboardMagnets', 'preventSleep', 'scanDownloads', 'checkUpdates'])} title='Windows' intro='Démarrage, liens magnet, fichiers .torrent et fermeture.'>
+    <Section id='s-windows' reset={resetOf(props, ['closeToTray', 'offerClipboardMagnets', 'preventSleep', 'markDownloads', 'scanDownloads', 'checkUpdates'])} title='Windows' intro='Démarrage, liens magnet, fichiers .torrent et fermeture.'>
       <Check checked={props.startWithWindows} onChange={props.onStartWithWindowsChange} label='Lancer Pocket Torrent avec Windows' help='Il démarre discrètement, en arrière-plan : son icône apparaît dans la zone de notification, en bas à droite de la barre des tâches.' />
       <Check checked={props.magnetHandler} onChange={props.onMagnetHandlerChange} label='Ouvrir les liens magnet et fichiers .torrent avec Pocket Torrent' help='Un clic sur un lien magnet dans le navigateur, ou un double-clic sur un fichier .torrent, l’ajoute ici. L’ancien programme est remis si tu décoches.' />
       <Check
@@ -67,6 +67,12 @@ export function WindowsSection (props: WindowsSectionProps) {
         onChange={(preventSleep) => update({ preventSleep })}
         label='Empêcher la mise en veille pendant un transfert actif'
         help='Windows ne s’endort pas tant qu’un téléchargement ou un partage est en cours ; redevient normal dès que tout est à l’arrêt.'
+      />
+      <Check
+        checked={settings.markDownloads}
+        onChange={(markDownloads) => update({ markDownloads })}
+        label='Signaler à Windows que les fichiers viennent d’Internet'
+        help='Comme un navigateur : Windows vérifie un programme téléchargé avant de le lancer, et Office ouvre les documents en mode protégé. L’adresse d’origine n’est pas enregistrée.'
       />
       <Check
         checked={settings.scanDownloads}

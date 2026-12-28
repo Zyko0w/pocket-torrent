@@ -11,6 +11,7 @@ mod logging;
 mod manager;
 mod natpmp;
 mod netif;
+mod origin;
 mod perf;
 mod relocate;
 mod rss;
@@ -60,6 +61,12 @@ pub fn run() {
             commands::resume_all,
             commands::set_job_priority,
             commands::set_job_limit,
+            commands::set_job_tags,
+            commands::set_job_seeding,
+            commands::set_job_modes,
+            commands::rename_job_file,
+            commands::add_job_trackers,
+            commands::remove_job_tracker,
             commands::delete_job,
             commands::should_ask_link_handler,
             commands::forwarding_view,

@@ -87,8 +87,12 @@ impl Manager {
         if view.finished || view.state == EngineState::Error {
             // partager un torrent terminé, ou relancer un torrent en erreur
             self.engine.resume(hash).await?;
+            let general = self.settings.read().seeding;
             if let Some(entry) = self.data.lock().torrents.get_mut(hash) {
                 entry.common.hold = None;
+                // limite de partage déjà atteinte : relancé quand même, sinon il s'arrêterait
+                // aussitôt
+                entry.common.forced = view.finished && entry.seeding_limit_reached(general, now_ms());
             }
             return Ok(true);
         }
@@ -174,6 +178,42 @@ impl Manager {
 
     pub fn set_priority(&self, id: &str, priority: Priority) -> anyhow::Result<()> {
         self.with_common(&JobKey::parse(id)?, |c| c.priority = priority).context("Téléchargement introuvable.")?;
+        self.save_now();
+        Ok(())
+    }
+
+    pub fn set_tags(&self, id: &str, tags: &[String]) -> anyhow::Result<()> {
+        let tags = clean_tags(tags).map_err(anyhow::Error::msg)?;
+        self.with_common(&JobKey::parse(id)?, |c| c.tags = tags).context("Téléchargement introuvable.")?;
+        self.save_now();
+        Ok(())
+    }
+
+    /// Limites de partage propres à un torrent (`None` : celles des réglages).
+    pub fn set_seeding(&self, id: &str, seeding: Option<SeedingSettings>) -> anyhow::Result<()> {
+        if let Some(limits) = seeding {
+            check_seeding(limits)?;
+        }
+        self.with_torrent(id, |entry| {
+            entry.seeding = seeding;
+            // un partage relancé à la main suit la nouvelle limite
+            if entry.common.finished_at.is_some() {
+                entry.common.forced = false;
+            }
+        })
+    }
+
+    /// Pièces dans l'ordre et super-partage : appliqués au moteur par la boucle (`restore_modes`).
+    pub fn set_modes(&self, id: &str, sequential: bool, super_seeding: bool) -> anyhow::Result<()> {
+        self.with_torrent(id, |entry| {
+            entry.sequential = sequential;
+            entry.super_seeding = super_seeding;
+        })
+    }
+
+    fn with_torrent(&self, id: &str, change: impl FnOnce(&mut TorrentEntry)) -> anyhow::Result<()> {
+        let hash = Self::torrent_hash(id)?;
+        change(self.data.lock().torrents.get_mut(&hash).context("Téléchargement introuvable.")?);
         self.save_now();
         Ok(())
     }
@@ -300,6 +340,24 @@ impl Manager {
         self.engine.set_files(&Self::torrent_hash(id)?, files).await
     }
 
+    /// Renomme un fichier du torrent sur le disque (le torrent, lui, ne change pas).
+    pub async fn rename_file(&self, id: &str, index: usize, name: &str) -> anyhow::Result<()> {
+        let hash = Self::torrent_hash(id)?;
+        let name = name.trim();
+        if name.is_empty() || direct::safe_file_name(name) != name {
+            bail!("Nom refusé par Windows : trop long, réservé, ou avec un caractère comme \\ / : * ? \" < > |.");
+        }
+        let sending = self
+            .with_common(&JobKey::Torrent(hash.clone()), |c| {
+                c.delivery.as_ref().is_some_and(|d| d.state == DeliveryState::Uploading)
+            })
+            .unwrap_or(false);
+        if sending || self.adding.lock().contains(&hash) {
+            bail!("Envoi ou déplacement en cours : réessaie une fois terminé.");
+        }
+        self.engine.rename_file(&hash, index, name).await
+    }
+
     pub async fn move_file_priority(&self, id: &str, index: usize, up: bool) -> anyhow::Result<()> {
         let hash = Self::torrent_hash(id)?;
         let order = self.engine.move_file_priority(&hash, index, up).await?;
@@ -322,6 +380,17 @@ impl Manager {
 
     pub fn peers(&self, id: &str) -> anyhow::Result<Vec<PeerView>> {
         self.engine.peers(&Self::torrent_hash(id)?)
+    }
+
+    /// Ajoute des trackers (un par ligne) à un torrent.
+    pub async fn add_trackers(&self, id: &str, text: &str) -> anyhow::Result<()> {
+        let trackers = crate::engine::parse_trackers(text).map_err(anyhow::Error::msg)?;
+        self.engine.add_trackers(&Self::torrent_hash(id)?, &trackers).await
+    }
+
+    /// Retire un tracker ajouté à la main.
+    pub async fn remove_tracker(&self, id: &str, url: &str) -> anyhow::Result<()> {
+        self.engine.remove_tracker(&Self::torrent_hash(id)?, url).await
     }
 
     pub fn trackers(&self, id: &str) -> anyhow::Result<Vec<crate::engine::TrackerView>> {
@@ -374,6 +443,17 @@ impl Manager {
         let path = path.filter(|p| p.exists()).context("Dossier introuvable sur le disque.")?;
         system::reveal(&path)
     }
+}
+
+pub(super) fn check_seeding(limits: SeedingSettings) -> anyhow::Result<()> {
+    if !(0.0..=1000.0).contains(&limits.ratio_limit) {
+        bail!("Ratio invalide (entre 0 et 1000, 0 = illimité).");
+    }
+    // dix ans
+    if limits.time_limit_minutes > 5_256_000 {
+        bail!("Durée de partage trop longue (0 = illimitée).");
+    }
+    Ok(())
 }
 
 /// Efface un fichier .torrent d'origine : jamais autre chose qu'un fichier « .torrent », pour

@@ -11,7 +11,7 @@ use tauri::State;
 use crate::AppState;
 use crate::engine::{FileView, PeerView, Preview};
 use crate::manager::{AddOptions, AddReport, Overview, SettingsInput, SettingsView};
-use crate::settings::{GameModeSwitch, UploadHost};
+use crate::settings::{GameModeSwitch, SeedingSettings, UploadHost};
 use crate::store::{Priority, SendOptions};
 
 mod app;

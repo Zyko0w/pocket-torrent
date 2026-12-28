@@ -27,6 +27,7 @@ impl Manager {
                 let views = manager.engine.torrents();
                 manager.sync_torrents(&views);
                 manager.restore_file_priorities(&views);
+                manager.restore_modes(&views).await;
                 manager.sync_directs();
                 manager.record_traffic();
                 manager.record_speeds(&views);
@@ -73,6 +74,28 @@ impl Manager {
         }
     }
 
+    /// Réapplique le téléchargement dans l'ordre et le super-partage : le moteur ne les garde pas
+    /// d'un ajout à l'autre (redémarrage, revérification, déplacement).
+    async fn restore_modes(&self, views: &[TorrentView]) {
+        let changes: Vec<(String, bool, bool)> = {
+            let data = self.data.lock();
+            views
+                .iter()
+                .filter_map(|view| {
+                    let entry = data.torrents.get(&view.info_hash)?;
+                    let wanted = (entry.sequential, entry.super_seeding);
+                    (wanted != (view.sequential, view.super_seeding))
+                        .then(|| (view.info_hash.clone(), wanted.0, wanted.1))
+                })
+                .collect()
+        };
+        for (hash, sequential, super_seeding) in changes {
+            if let Err(err) = self.engine.set_modes(&hash, sequential, super_seeding).await {
+                tracing::warn!("mode de partage de {hash} non appliqué : {err:#}");
+            }
+        }
+    }
+
     /// Relie les torrents du moteur à leurs informations, et détecte fins et erreurs.
     fn sync_torrents(self: &Arc<Self>, views: &[TorrentView]) {
         let mut finished = Vec::new();
@@ -102,6 +125,9 @@ impl Manager {
                 entry.wanted_bytes = view.wanted_bytes;
                 entry.file_count = view.file_count;
                 entry.selected_files = view.selected_files;
+                if entry.count_uploaded(view.uploaded_bytes) {
+                    self.dirty.store(true, Ordering::Relaxed);
+                }
                 entry.folder = Some(view.output_folder.clone());
                 // relancé par le moteur (redémarrage, bascule VPN) : plus de raison d'attente
                 if view.state == EngineState::Live && entry.common.hold.is_some() && !view.finished {
@@ -162,6 +188,10 @@ impl Manager {
         if dest == Dest::Local {
             self.move_to_final_folder(hash, !seed).await;
         }
+        let created = self.data.lock().torrents.get(hash).is_some_and(|e| e.created);
+        if !created && let Ok(files) = self.engine.selected_file_paths(hash) {
+            self.mark_origin(files.into_iter().map(|(_, path, _)| path).collect()).await;
+        }
         if let Ok(path) = self.engine.content_path(hash) {
             self.maybe_scan(JobKey::Torrent(hash.to_owned()), name.clone(), path);
         }
@@ -216,6 +246,14 @@ impl Manager {
             self.notify(Notify::Error, "Déplacement impossible", &format!("{name} : {err:#}"));
         }
         self.save_now();
+    }
+
+    /// Marque les fichiers d'un téléchargement terminé comme venus d'Internet (option des réglages).
+    pub(super) async fn mark_origin(&self, files: Vec<PathBuf>) {
+        if self.settings.read().mark_downloads {
+            let marking = move || files.iter().for_each(|file| crate::origin::mark(file));
+            let _ = tauri::async_runtime::spawn_blocking(marking).await;
+        }
     }
 
     /// Analyse un téléchargement terminé avec Microsoft Defender si activé (§10.4). Ne

@@ -138,7 +138,7 @@ impl JsonSessionPersistenceStore {
         let st = SerializedTorrent {
             trackers: torrent
                 .shared()
-                .trackers
+                .trackers()
                 .iter()
                 .map(|u| u.to_string())
                 .collect(),
@@ -148,6 +148,7 @@ impl JsonSessionPersistenceStore {
             only_files: torrent.only_files().clone(),
             is_paused: torrent.is_paused(),
             output_folder: torrent.shared().options.output_folder.clone(),
+            file_names: torrent.shared().file_names(),
         };
 
         let torrent_bytes = torrent

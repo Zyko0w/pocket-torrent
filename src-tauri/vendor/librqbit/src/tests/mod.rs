@@ -7,6 +7,7 @@ mod e2e_interest;
 mod e2e_interop;
 mod e2e_padded_files;
 mod e2e_stream;
+mod e2e_super_seeding;
 mod e2e_webseed;
 mod pentest_hostile_peer;
 pub mod test_util;

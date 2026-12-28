@@ -44,6 +44,7 @@ mod choker;
 pub mod peer;
 pub mod peers;
 pub mod stats;
+mod super_seeding;
 pub(crate) mod webseed;
 
 use std::{
@@ -200,6 +201,8 @@ pub struct TorrentStateLive {
     choker_lock: parking_lot::Mutex<()>,
     /// Nombre de pairs connectés qui ont chaque pièce (rarest-first, voir `availability`).
     availability: availability::PieceAvailability,
+    /// Super-partage (BEP 16) : pièces proposées à chaque pair.
+    super_seeder: super_seeding::SuperSeeder,
     pub(crate) shared: Arc<ManagedTorrentShared>,
     metadata: Arc<TorrentMetadata>,
     _locked: RwLock<TorrentStateLocked>,
@@ -288,6 +291,7 @@ impl TorrentStateLive {
         let state = Arc::new(TorrentStateLive {
             choker_lock: Default::default(),
             availability: availability::PieceAvailability::new(lengths.total_pieces() as usize),
+            super_seeder: Default::default(),
             shared: paused.shared.clone(),
             metadata: paused.metadata.clone(),
             peers: PeerStates {
@@ -370,6 +374,12 @@ impl TorrentStateLive {
         );
 
         state.spawn_webseeds();
+
+        state.spawn(
+            debug_span!(parent: state.shared.span.clone(), "super_seeder"),
+            format!("[{}]super_seeder", state.shared.id),
+            state.clone().task_super_seeder(),
+        );
 
         if let Some(slots) = state.upload_slots() {
             state.spawn(
@@ -514,6 +524,7 @@ impl TorrentStateLive {
         let handler = PeerHandler {
             addr: checked_peer.addr,
             incoming: true,
+            super_seeding: self.super_seeding_active(),
             on_bitfield_notify: Default::default(),
             flow_control: Mutex::new(PeerFlowControl::new(self.max_request_window())),
             state: self.clone(),
@@ -580,6 +591,7 @@ impl TorrentStateLive {
         let handler = PeerHandler {
             addr,
             incoming: false,
+            super_seeding: state.super_seeding_active(),
             on_bitfield_notify: Default::default(),
             flow_control: Mutex::new(PeerFlowControl::new(state.max_request_window())),
             state: state.clone(),
@@ -1297,6 +1309,8 @@ struct PeerHandler {
 
     addr: SocketAddr,
     incoming: bool,
+    /// Super-partage actif à l'ouverture de cette connexion : on s'y présente sans aucune pièce.
+    super_seeding: bool,
     tx: PeerTx,
 
     first_message_received: AtomicBool,
@@ -1413,6 +1427,9 @@ impl PeerConnectionHandler for &'_ PeerHandler {
 
     fn on_handshake(&self, handshake: Handshake, ckind: ConnectionKind) -> anyhow::Result<()> {
         self.state.set_peer_live(self.addr, handshake, ckind);
+        if self.super_seeding {
+            self.state.super_seeder.connected(self.addr);
+        }
         Ok(())
     }
 
@@ -1444,7 +1461,7 @@ impl PeerConnectionHandler for &'_ PeerHandler {
     }
 
     fn has_all_pieces(&self) -> bool {
-        self.state.get_approx_have_bytes() >= self.state.lengths.total_length()
+        !self.super_seeding && self.state.has_every_piece()
     }
 
     fn on_extended_handshake(&self, hs: &ExtendedHandshake<ByteBuf>) -> anyhow::Result<()> {
@@ -1536,7 +1553,7 @@ impl PeerConnectionHandler for &'_ PeerHandler {
             return false;
         }
 
-        self.state.get_approx_have_bytes() > 0
+        !self.super_seeding && self.state.get_approx_have_bytes() > 0
     }
 
     fn should_transmit_have(&self, id: ValidPieceIndex) -> bool {
@@ -1569,7 +1586,8 @@ impl PeerConnectionHandler for &'_ PeerHandler {
             handshake.p = session.announce_port().map(u32::from);
         }
         // BEP 21 : on ne fait plus que partager (tout ce qui est choisi est téléchargé)
-        if self.state.is_finished() {
+        // (sauf en super-partage : un pair doit croire qu'il nous manque des pièces)
+        if self.state.is_finished() && !self.super_seeding {
             handshake.upload_only = Some(1);
         }
 
@@ -1752,6 +1770,9 @@ pub(crate) fn write_chunk_and_verify(
 
 impl PeerHandler {
     fn on_peer_died(self, error: Option<crate::Error>) -> crate::Result<()> {
+        if self.super_seeding {
+            self.state.super_seeder.disconnected(self.addr);
+        }
         let peers = &self.state.peers;
         let handle = self.addr;
         let mut pe = match peers.states.get_mut(&handle) {
@@ -1957,7 +1978,9 @@ impl PeerHandler {
                     priority_pieces,
                     file_priorities,
                     file_infos: &self.state.metadata.file_infos,
-                    piece_availability: Some(&|p| self.state.availability.get(p.get_usize())),
+                    // Pocket Torrent : sans disponibilité, les pièces sont prises dans l'ordre
+                    piece_availability: (!self.state.shared.is_sequential())
+                        .then_some(&|p| self.state.availability.get(p.get_usize())),
                     peer_has_piece: |p| bf.get(p.get() as usize).map(|v| *v) == Some(true),
                     can_steal: |p| {
                         self.state.per_piece_locks[p.get_usize()]
@@ -1994,6 +2017,11 @@ impl PeerHandler {
     fn on_download_request(&self, request: Request) -> anyhow::Result<()> {
         if self.state.torrent().options.disable_upload() {
             anyhow::bail!("upload disabled, but peer requested a piece")
+        }
+        if self.super_seeding {
+            self.state
+                .super_seeder
+                .requested(self.addr, request.index as usize);
         }
         // pair bloqué par le choker : la demande est ignorée (BEP 3), sans déconnexion ; il a pu
         // l'envoyer avant de recevoir notre Choke
@@ -2092,6 +2120,9 @@ impl PeerHandler {
                 }
             });
         self.on_bitfield_notify.notify_waiters();
+        if self.super_seeding {
+            self.state.super_seeder.wake();
+        }
     }
 
     fn on_bitfield(&self, bitfield: ByteBufOwned) -> anyhow::Result<()> {
@@ -2125,6 +2156,9 @@ impl PeerHandler {
             self.state.availability.remove_bitfield(&previous);
         }
         self.on_bitfield_notify.notify_waiters();
+        if self.super_seeding {
+            self.state.super_seeder.bitfield_received(self.addr);
+        }
     }
 
     /// Bitfield où toutes les pièces sont présentes (HaveAll) ou absentes (HaveNone).

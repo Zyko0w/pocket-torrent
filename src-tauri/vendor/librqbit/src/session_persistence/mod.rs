@@ -2,7 +2,10 @@ pub mod json;
 #[cfg(feature = "postgres")]
 pub mod postgres;
 
-use std::{collections::HashSet, path::PathBuf};
+use std::{
+    collections::{BTreeMap, HashSet},
+    path::PathBuf,
+};
 
 use anyhow::Context;
 use async_trait::async_trait;
@@ -30,6 +33,9 @@ pub struct SerializedTorrent {
     output_folder: PathBuf,
     only_files: Option<Vec<usize>>,
     is_paused: bool,
+    /// Pocket Torrent : fichiers renommés (absent des sessions plus anciennes).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    file_names: BTreeMap<usize, PathBuf>,
 }
 
 impl SerializedTorrent {
@@ -37,6 +43,9 @@ impl SerializedTorrent {
         &self.info_hash
     }
     pub fn into_add_torrent(self) -> anyhow::Result<(AddTorrent<'static>, AddTorrentOptions)> {
+        // Pocket Torrent : le .torrent ne contient pas les trackers ajoutés à la main ; sans eux
+        // ici, ils seraient oubliés au redémarrage
+        let trackers: Vec<String> = self.trackers.iter().cloned().collect();
         let add_torrent = if !self.torrent_bytes.is_empty() {
             AddTorrent::TorrentFileBytes(self.torrent_bytes)
         } else {
@@ -59,6 +68,8 @@ impl SerializedTorrent {
             ),
             only_files: self.only_files,
             overwrite: true,
+            trackers: Some(trackers),
+            file_names: self.file_names,
             ..Default::default()
         };
 

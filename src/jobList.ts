@@ -16,6 +16,18 @@ function fold (text: string): string {
   return text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase()
 }
 
+/** Étiquettes utilisées, sans doublon (majuscules ignorées), par ordre alphabétique. */
+export function tagsOf (jobs: Job[]): string[] {
+  const tags = new Map<string, string>()
+  for (const tag of jobs.flatMap((job) => job.tags)) if (!tags.has(tag.toLowerCase())) tags.set(tag.toLowerCase(), tag)
+  return [...tags.values()].sort(byName.compare)
+}
+
+/** Téléchargements qui portent cette étiquette (tous si elle est vide). */
+export function withTag (jobs: Job[], tag: string): Job[] {
+  return tag ? jobs.filter((job) => job.tags.some((t) => t.toLowerCase() === tag.toLowerCase())) : jobs
+}
+
 /** Garde les téléchargements dont le nom (ou le lien) contient tous les mots de `query`. */
 export function searchJobs (jobs: Job[], query: string): Job[] {
   const words = fold(query).split(/\s+/).filter(Boolean)

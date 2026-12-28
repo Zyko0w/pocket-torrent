@@ -79,6 +79,7 @@ fn base_job(id: String, kind: &'static str, common: &Common) -> JobView {
         file_count: 0,
         selected_files: 0,
         category: common.category.clone(),
+        tags: common.tags.clone(),
         priority: common.priority,
         dest: common.dest,
         queue_position: None,
@@ -91,6 +92,9 @@ fn base_job(id: String, kind: &'static str, common: &Common) -> JobView {
             delivery
         }),
         limit_kbps: 0,
+        seeding: None,
+        sequential: false,
+        super_seeding: false,
         in_engine: false,
         source_file: None,
         search_secs: None,
@@ -115,6 +119,10 @@ fn torrent_job(hash: &str, entry: &TorrentEntry, view: Option<&TorrentView>) -> 
     job.file_count = entry.file_count;
     job.selected_files = entry.selected_files;
     job.limit_kbps = entry.limit_kbps;
+    job.uploaded_bytes = entry.uploaded_bytes;
+    job.seeding = entry.seeding;
+    job.sequential = entry.sequential;
+    job.super_seeding = entry.super_seeding;
     job.created = entry.created;
     job.source_file = entry.source_file.as_deref().map(|p| p.to_string_lossy().into_owned());
 
@@ -126,7 +134,6 @@ fn torrent_job(hash: &str, entry: &TorrentEntry, view: Option<&TorrentView>) -> 
     };
     job.in_engine = true;
     job.progress_bytes = view.progress_bytes;
-    job.uploaded_bytes = view.uploaded_bytes;
     job.down_speed = view.down_speed;
     job.up_speed = view.up_speed;
     job.peers_live = view.peers_live;

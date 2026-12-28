@@ -29,6 +29,8 @@ pub struct TorrentView {
     pub wanted_bytes: u64,
     pub uploaded_bytes: u64,
     pub finished: bool,
+    pub sequential: bool,
+    pub super_seeding: bool,
     pub down_speed: u64,
     pub up_speed: u64,
     pub peers_live: u32,
@@ -74,6 +76,8 @@ pub struct TrackerView {
     /// Dernière annonce réussie et prochaine annonce prévue, en ms depuis 1970.
     pub last_success_at: Option<u64>,
     pub next_announce_at: Option<u64>,
+    /// Ajouté à la main : peut être retiré.
+    pub removable: bool,
 }
 
 pub(super) fn epoch_ms(time: std::time::SystemTime) -> Option<u64> {
@@ -132,7 +136,11 @@ impl Engine {
                 .filter(|(_, file)| !file.attrs.padding)
                 .map(|(index, file)| FileView {
                     index,
-                    path: file.relative_filename.to_string_lossy().replace('\\', "/"),
+                    path: torrent
+                        .shared()
+                        .file_name(index, &file.relative_filename)
+                        .to_string_lossy()
+                        .replace('\\', "/"),
                     length: file.len,
                     included: is_selected(mask.as_deref(), index),
                     progress_bytes: progress.get(index).copied().unwrap_or(0),
@@ -250,8 +258,9 @@ impl Engine {
         let base = torrent.output_folder().to_path_buf();
         let single = torrent
             .with_metadata(|meta| {
-                let files: Vec<_> = meta.file_infos.iter().filter(|f| !f.attrs.padding).collect();
-                (files.len() == 1).then(|| base.join(&files[0].relative_filename))
+                let files: Vec<_> = meta.file_infos.iter().enumerate().filter(|(_, f)| !f.attrs.padding).collect();
+                let [(index, file)] = files.as_slice() else { return None };
+                Some(base.join(torrent.shared().file_name(*index, &file.relative_filename)))
             })
             .ok()
             .flatten();
@@ -279,14 +288,10 @@ impl Engine {
                 .iter()
                 .enumerate()
                 .filter(|(index, file)| !file.attrs.padding && is_selected(mask.as_deref(), *index))
+                .map(|(index, file)| (torrent.shared().file_name(index, &file.relative_filename), file.len))
                 // jamais un fichier hors du dossier du torrent (l'envoi en ligne lirait n'importe quoi)
-                .filter(|(_, file)| {
-                    file.relative_filename.components().all(|c| matches!(c, std::path::Component::Normal(_)))
-                })
-                .map(|(_, file)| {
-                    let rel = file.relative_filename.to_string_lossy().replace('\\', "/");
-                    (rel, base.join(&file.relative_filename), file.len)
-                })
+                .filter(|(name, _)| name.components().all(|c| matches!(c, std::path::Component::Normal(_))))
+                .map(|(name, len)| (name.to_string_lossy().replace('\\', "/"), base.join(&name), len))
                 .collect()
         })
     }
@@ -296,9 +301,11 @@ impl Engine {
     pub fn trackers(&self, hash: &str) -> anyhow::Result<Vec<TrackerView>> {
         use librqbit_tracker_comms::TrackerState;
         let torrent = self.handle(hash)?;
+        let added = self.added_trackers(hash)?;
         let mut views: Vec<TrackerView> = librqbit_tracker_comms::tracker_statuses(&torrent.info_hash())
             .into_iter()
             .map(|status| TrackerView {
+                removable: added.contains(&status.url),
                 url: status.url,
                 state: match status.state {
                     TrackerState::Connecting => "connecting",
@@ -320,10 +327,11 @@ impl Engine {
             EXTRA_TRACKERS.iter().map(|t| (*t).to_owned()).collect()
         };
         // même plafond que les annonces : un .torrent piégé peut en lister des milliers
-        let listed = torrent.shared().trackers.iter().map(|t| t.to_string()).chain(extra);
+        let listed = torrent.shared().trackers().into_iter().map(|t| t.to_string()).chain(extra);
         for url in listed.take(librqbit_tracker_comms::MAX_TRACKERS_PER_TORRENT) {
             if !views.iter().any(|v| v.url == url) {
                 views.push(TrackerView {
+                    removable: added.contains(&url),
                     url,
                     state: "idle",
                     peers: 0,
@@ -352,7 +360,7 @@ impl Engine {
         if let Some(name) = torrent.name() {
             link.push_str(&format!("&dn={}", utf8_percent_encode(&name, MAGNET_SET)));
         }
-        let mut trackers: Vec<String> = torrent.shared().trackers.iter().map(|t| t.to_string()).collect();
+        let mut trackers: Vec<String> = torrent.shared().trackers().iter().map(|t| t.to_string()).collect();
         trackers.sort();
         for tracker in trackers.iter().take(10) {
             link.push_str(&format!("&tr={}", utf8_percent_encode(tracker, MAGNET_SET)));
@@ -405,6 +413,8 @@ pub(super) fn view_of(torrent: &Arc<ManagedTorrent>) -> TorrentView {
         wanted_bytes,
         uploaded_bytes: stats.uploaded_bytes,
         finished: stats.finished,
+        sequential: torrent.shared().is_sequential(),
+        super_seeding: torrent.shared().is_super_seeding(),
         down_speed,
         up_speed,
         peers_live,
