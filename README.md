@@ -60,7 +60,7 @@ Pour désinstaller : *Paramètres Windows › Applications*. Tes fichiers télé
 
 ### Sur Android
 
-Une application à part, en Kotlin, avec le même moteur Rust : magnets et fichiers `.torrent`, choix des fichiers, téléchargement écran éteint. Wi-Fi seulement par défaut, et une option pour ne rien laisser passer sans VPN. Android 8 ou plus. Installation et mises à jour par [Pocket Launcher](https://github.com/Zyko0w/pocket-tools).
+Une application à part, en Kotlin, avec le même moteur Rust : magnets et fichiers `.torrent`, choix des fichiers, téléchargement écran éteint. Wi-Fi seulement par défaut, et une option pour ne rien laisser passer sans VPN. Android 8 ou plus. Installation et mises à jour par [Pocket Launcher](https://github.com/Zyko0w/pocket-suite).
 
 ## Sécurité
 
